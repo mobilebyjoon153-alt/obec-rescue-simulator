@@ -1,0 +1,3881 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OBEC Rescue Robot Simulator (POP-32 ม.ปลาย)</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    canvas { display: block; touch-action: none; }
+    .log-scroll::-webkit-scrollbar { width: 6px; }
+    .log-scroll::-webkit-scrollbar-thumb {
+      background: color-mix(in srgb, var(--muted-foreground) 35%, transparent);
+      border-radius: 999px;
+    }
+    .btn-pill {
+      transition: transform 0.1s ease, opacity 0.15s ease, background-color 0.15s ease;
+    }
+    .btn-pill:active { transform: scale(0.97); }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased p-4 md:p-5">
+  <div class="max-w-7xl mx-auto space-y-4">
+
+    <!-- Header Bar -->
+    <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <h1 class="text-lg font-bold text-[var(--foreground)]">OBEC Rescue Robot Simulator</h1>
+          <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-[var(--primary)] text-[var(--primary-foreground)]">POP-32 / BFS Frontier</span>
+          <span id="badgeLevel" class="text-xs font-medium px-2.5 py-0.5 rounded-full border border-[var(--border)] text-[var(--muted-foreground)]">ระดับ ม.ปลาย</span>
+        </div>
+        <p class="text-xs text-[var(--muted-foreground)] mt-1">
+          จำลองการทำงานของหุ่นยนต์กู้ภัย สพฐ. (สุ่มสนามได้ + โมเดลหุ่นยนต์ 4WD POP-32 + ปล่อยถุงยังชีพ 4 สี + ยกธง + โหมด Retry)
+        </p>
+      </div>
+
+      <!-- Score & Timer Strip -->
+      <div class="flex items-center gap-3 flex-wrap">
+        <div class="px-3 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--border)] text-center min-w-[88px]">
+          <div class="text-xs text-[var(--muted-foreground)]">คะแนนรวม</div>
+          <div id="uiScore" class="text-lg font-bold text-[var(--foreground)]">0 / 100</div>
+        </div>
+        <div class="px-3 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--border)] text-center min-w-[92px]">
+          <div class="text-xs text-[var(--muted-foreground)]">เวลาแข่ง</div>
+          <div id="uiTimer" class="text-lg font-bold font-mono text-[var(--foreground)]">00:00</div>
+        </div>
+        <div class="px-3 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--border)] text-center min-w-[74px]">
+          <div class="text-xs text-[var(--muted-foreground)]">Retry</div>
+          <div id="uiRetryCnt" class="text-lg font-bold text-[var(--foreground)]">0</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Control Toolbar -->
+    <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3.5 shadow-sm flex flex-wrap items-center justify-between gap-3">
+      <!-- Playback Controls -->
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="btnPlayPause" class="btn-pill px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 cursor-pointer">
+          ▶ สำรวจสนามสุ่ม
+        </button>
+        <button id="btnFastestZigzag" class="btn-pill px-3.5 py-2 rounded-lg text-xs font-bold bg-gradient-to-r from-amber-500 to-orange-500 text-white hover:opacity-95 shadow-sm cursor-pointer">
+          ⚡ ทางเร็วที่สุด (ซิกแซก 45°)
+        </button>
+        <button id="btnStep" class="btn-pill px-3 py-2 rounded-lg text-xs font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90 cursor-pointer">
+          ⏭ ทีละขั้น
+        </button>
+        <button id="btnRetry" class="btn-pill px-3 py-2 rounded-lg text-xs font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/35 hover:bg-amber-500/25 cursor-pointer">
+          🔁 จำลอง Retry
+        </button>
+        <button id="btnResetRobot" class="btn-pill px-3 py-2 rounded-lg text-xs font-semibold bg-[var(--background)] text-[var(--foreground)] border border-[var(--border)] hover:opacity-85 cursor-pointer">
+          ↺ รีเซ็ตหุ่น
+        </button>
+      </div>
+
+      <!-- Field Generation Controls -->
+      <div class="flex flex-wrap items-center gap-2">
+        <select id="selLevel" class="px-2.5 py-2 rounded-lg text-xs font-medium bg-[var(--background)] text-[var(--foreground)] border border-[var(--border)] cursor-pointer">
+          <option value="high" selected>ม.ปลาย (หลุมดำ+ลูกระนาด+สะพาน)</option>
+          <option value="mid">ม.ต้น (หลุมดำ+ลูกระนาด)</option>
+          <option value="elem">ประถม (หลุมดำ)</option>
+        </select>
+        <select id="selSize" class="px-2.5 py-2 rounded-lg text-xs font-medium bg-[var(--background)] text-[var(--foreground)] border border-[var(--border)] cursor-pointer">
+          <option value="8x4" selected>8×4 ช่อง (240×120 ซม.)</option>
+          <option value="8x5">8×5 ช่อง (240×150 ซม.)</option>
+          <option value="9x5">9×5 ช่อง (270×150 ซม.)</option>
+        </select>
+        <button id="btnRandomField" class="btn-pill px-3.5 py-2 rounded-lg text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-500 cursor-pointer">
+          🎲 สุ่มสนามใหม่
+        </button>
+        <button id="btnPresetPDF" class="btn-pill px-3 py-2 rounded-lg text-xs font-semibold bg-[var(--background)] text-[var(--foreground)] border border-[var(--border)] hover:opacity-85 cursor-pointer">
+          📋 สนาม สพฐ. หน้า 7
+        </button>
+      </div>
+    </div>
+
+    <!-- Main Workspace: Canvas + Telemetry Panel -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+
+      <!-- Left: Interactive Arena Canvas -->
+      <div class="lg:col-span-8 bg-[var(--card)] border border-[var(--border)] rounded-xl p-3.5 shadow-sm flex flex-col gap-3">
+        <!-- View & Overlay Toggles -->
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="flex items-center gap-1.5">
+            <button id="btnView3D" class="btn-pill px-3 py-1.5 rounded-lg font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer">
+              มุมมอง 3D Isometric
+            </button>
+            <button id="btnView2D" class="btn-pill px-3 py-1.5 rounded-lg font-semibold bg-[var(--background)] text-[var(--foreground)] border border-[var(--border)] cursor-pointer">
+              มุมมอง 2D แผนที่
+            </button>
+            <button id="btnEditMode" class="btn-pill px-3 py-1.5 rounded-lg font-semibold bg-[var(--background)] text-[var(--foreground)] border border-[var(--border)] cursor-pointer">
+              ✏️ แก้ไขสนาม (2D)
+            </button>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-3">
+            <label class="inline-flex items-center gap-1.5 cursor-pointer select-none text-[var(--muted-foreground)]">
+              <input id="chkReturnStart" type="checkbox" checked class="accent-[var(--primary)] cursor-pointer" />
+              <span>ซิกแซกกลับ START ก่อนยกธง</span>
+            </label>
+            <label class="inline-flex items-center gap-1.5 cursor-pointer select-none text-[var(--muted-foreground)]">
+              <input id="chkFog" type="checkbox" class="accent-[var(--primary)] cursor-pointer" />
+              <span>Fog of War</span>
+            </label>
+            <label class="inline-flex items-center gap-1.5 cursor-pointer select-none text-[var(--muted-foreground)]">
+              <input id="chkPath" type="checkbox" checked class="accent-[var(--primary)] cursor-pointer" />
+              <span>เส้นทาง BFS</span>
+            </label>
+            <div class="flex items-center gap-1.5 text-[var(--muted-foreground)]">
+              <span>ความเร็ว</span>
+              <input id="rngSpeed" type="range" min="0.5" max="5" step="0.5" value="1.5" class="w-20 accent-[var(--primary)] cursor-pointer" />
+              <span id="lblSpeed" class="font-mono font-semibold text-[var(--foreground)] w-8">1.5x</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Edit Toolbar (Visible only in Edit Mode) -->
+        <div id="editBar" class="hidden bg-[var(--background)] border border-[var(--border)] rounded-lg p-2.5 space-y-2 text-xs">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="font-semibold text-[var(--foreground)] mr-1">ย้ายจุดภารกิจ:</span>
+            <button data-tool="move" class="edit-tool px-2.5 py-1 rounded-md border border-[var(--border)] font-semibold cursor-pointer bg-[var(--primary)] text-[var(--primary-foreground)]">✋ ลากย้ายจุด / ขอบ=ผนัง</button>
+            <button data-tool="start" class="edit-tool px-2.5 py-1 rounded-md border border-[var(--border)] font-medium cursor-pointer bg-[var(--card)] text-[var(--foreground)]">🚩 จุด START</button>
+            <button data-tool="cp" class="edit-tool px-2.5 py-1 rounded-md border border-[var(--border)] font-medium cursor-pointer bg-[var(--card)] text-[var(--foreground)]">🟡 Check Point</button>
+            <button data-tool="drop_0" class="edit-tool px-2.5 py-1 rounded-md border border-[var(--border)] font-medium cursor-pointer bg-[var(--card)] text-[var(--foreground)]">🔴 ปล่อยแดง</button>
+            <button data-tool="drop_1" class="edit-tool px-2.5 py-1 rounded-md border border-[var(--border)] font-medium cursor-pointer bg-[var(--card)] text-[var(--foreground)]">🟢 ปล่อยเขียว</button>
+            <button data-tool="drop_2" class="edit-tool px-2.5 py-1 rounded-md border border-[var(--border)] font-medium cursor-pointer bg-[var(--card)] text-[var(--foreground)]">🔵 ปล่อยน้ำเงิน</button>
+            <button data-tool="drop_3" class="edit-tool px-2.5 py-1 rounded-md border border-[var(--border)] font-medium cursor-pointer bg-[var(--card)] text-[var(--foreground)]">🟡 ปล่อยเหลือง</button>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="font-semibold text-[var(--foreground)] mr-1">อุปสรรค/สะพาน:</span>
+            <button data-tool="wall" class="edit-tool px-2.5 py-1 rounded-md border border-[var(--border)] font-medium cursor-pointer bg-[var(--card)] text-[var(--foreground)]">🧱 คลิกขอบ=ผนัง</button>
+            <button data-tool="hole" class="edit-tool px-2.5 py-1 rounded-md border border-[var(--border)] font-medium cursor-pointer bg-[var(--card)] text-[var(--foreground)]">⬛ หลุมดำ</button>
+            <button data-tool="bump" class="edit-tool px-2.5 py-1 rounded-md border border-[var(--border)] font-medium cursor-pointer bg-[var(--card)] text-[var(--foreground)]">🪵 ลูกระนาด</button>
+            <button data-tool="bridge_up" class="edit-tool px-2.5 py-1 rounded-md border border-[var(--border)] font-medium cursor-pointer bg-[var(--card)] text-[var(--foreground)]">▲ ขึ้นสะพาน</button>
+            <button data-tool="bridge_deck" class="edit-tool px-2.5 py-1 rounded-md border border-[var(--border)] font-medium cursor-pointer bg-[var(--card)] text-[var(--foreground)]">🌉 พื้นสะพาน</button>
+            <button data-tool="bridge_down" class="edit-tool px-2.5 py-1 rounded-md border border-[var(--border)] font-medium cursor-pointer bg-[var(--card)] text-[var(--foreground)]">▼ ลงสะพาน</button>
+            <button data-tool="normal" class="edit-tool px-2.5 py-1 rounded-md border border-[var(--border)] font-medium cursor-pointer bg-[var(--card)] text-[var(--foreground)]">⬜ ล้างช่อง</button>
+            <span id="editValidBadge" class="ml-auto font-medium text-emerald-500">คลิกซ้ำที่ขึ้น/ลงสะพานเพื่อหมุนทิศ 90°</span>
+          </div>
+        </div>
+
+        <!-- Canvas Container -->
+        <div class="relative rounded-xl overflow-hidden border border-[var(--border)] bg-[var(--background)]">
+          <canvas id="simCanvas" class="w-full" style="height: 460px;"></canvas>
+          <!-- Status Pill Overlay -->
+          <div id="statusBanner" class="absolute top-3 left-3 px-3 py-1.5 rounded-lg text-xs font-semibold backdrop-blur-md bg-[var(--card)]/90 border border-[var(--border)] text-[var(--foreground)] shadow-sm">
+            พร้อมเริ่มภารกิจ — กด "เริ่มภารกิจ" หรือ "สุ่มสนามใหม่"
+          </div>
+          <!-- Victory Overlay -->
+          <div id="victoryOverlay" class="hidden absolute inset-0 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4">
+            <div class="bg-[var(--card)] border-2 border-emerald-500 rounded-2xl p-6 max-w-sm w-full text-center shadow-2xl space-y-2">
+              <div class="text-3xl">🚩🏆</div>
+              <h2 class="text-xl font-bold text-emerald-500">MISSION COMPLETE!</h2>
+              <p class="text-sm text-[var(--foreground)] font-semibold">ยกธงจบภารกิจสำเร็จ — 100 / 100 คะแนน</p>
+              <p id="victoryStats" class="text-xs text-[var(--muted-foreground)]"></p>
+              <div class="pt-2 flex justify-center gap-2">
+                <button id="btnVictoryRandom" class="btn-pill px-4 py-2 rounded-lg text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-500 cursor-pointer">🎲 ลองสนามสุ่มถัดไป</button>
+                <button id="btnVictoryClose" class="btn-pill px-3 py-2 rounded-lg text-xs font-semibold bg-[var(--background)] text-[var(--foreground)] border border-[var(--border)] cursor-pointer">ดูสนาม</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Legend -->
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[var(--muted-foreground)] pt-0.5">
+          <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-red-600 inline-block"></span> START</span>
+          <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-full bg-yellow-400 border border-yellow-600 inline-block"></span> Check Point (+15×2)</span>
+          <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-gradient-to-r from-red-500 via-green-500 to-blue-500 inline-block"></span> โซนปล่อย 4 สี (+15×4)</span>
+          <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-neutral-900 border border-neutral-500 inline-block"></span> หลุมดำ (ห้ามเข้า &gt;50%)</span>
+          <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-amber-600 inline-block"></span> ลูกระนาด 7 อัน</span>
+          <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-slate-400 inline-block"></span> สะพาน 5 ซม.</span>
+          <span class="inline-flex items-center gap-1.5"><span class="w-3.5 h-1 rounded-full bg-emerald-500 inline-block"></span> ซิกแซก 45° กลับ START</span>
+        </div>
+      </div>
+
+      <!-- Right: Live POP-32 Telemetry & Mission Dashboard -->
+      <div class="lg:col-span-4 space-y-4">
+
+        <!-- Mission Progress Card -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 shadow-sm space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-bold text-[var(--foreground)]">สถานะภารกิจ (100 คะแนน)</h2>
+            <span id="uiFlagBadge" class="text-xs font-semibold px-2 py-0.5 rounded-md bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)]">ธง: พับเก็บ</span>
+          </div>
+
+          <!-- Checkpoints -->
+          <div class="flex items-center justify-between text-xs p-2.5 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+            <span class="font-medium text-[var(--foreground)]">จุด Check Point (จุดละ 15)</span>
+            <div class="flex items-center gap-1.5">
+              <span id="cpDot1" class="w-5 h-5 rounded-full border-2 border-yellow-500/40 flex items-center justify-center text-xs font-bold text-[var(--muted-foreground)]">1</span>
+              <span id="cpDot2" class="w-5 h-5 rounded-full border-2 border-yellow-500/40 flex items-center justify-center text-xs font-bold text-[var(--muted-foreground)]">2</span>
+            </div>
+          </div>
+
+          <!-- 4 Supply Color Bays -->
+          <div>
+            <div class="text-xs text-[var(--muted-foreground)] mb-1.5">ถุงยังชีพ 4 สี (จุดละ 15 — บรรจุเริ่มต้นสีละ 3 ชิ้น)</div>
+            <div class="grid grid-cols-4 gap-2 text-center">
+              <div id="bayR" class="p-2 rounded-lg border border-[var(--border)] bg-[var(--background)]">
+                <div class="w-4 h-4 rounded-sm bg-red-600 mx-auto mb-1"></div>
+                <div class="text-xs font-bold text-[var(--foreground)]">แดง</div>
+                <div id="bayRStat" class="text-xs text-[var(--muted-foreground)]">รอปล่อย</div>
+              </div>
+              <div id="bayG" class="p-2 rounded-lg border border-[var(--border)] bg-[var(--background)]">
+                <div class="w-4 h-4 rounded-sm bg-green-600 mx-auto mb-1"></div>
+                <div class="text-xs font-bold text-[var(--foreground)]">เขียว</div>
+                <div id="bayGStat" class="text-xs text-[var(--muted-foreground)]">รอปล่อย</div>
+              </div>
+              <div id="bayB" class="p-2 rounded-lg border border-[var(--border)] bg-[var(--background)]">
+                <div class="w-4 h-4 rounded-sm bg-blue-600 mx-auto mb-1"></div>
+                <div class="text-xs font-bold text-[var(--foreground)]">น้ำเงิน</div>
+                <div id="bayBStat" class="text-xs text-[var(--muted-foreground)]">รอปล่อย</div>
+              </div>
+              <div id="bayY" class="p-2 rounded-lg border border-[var(--border)] bg-[var(--background)]">
+                <div class="w-4 h-4 rounded-sm bg-yellow-400 border border-yellow-600 mx-auto mb-1"></div>
+                <div class="text-xs font-bold text-[var(--foreground)]">เหลือง</div>
+                <div id="bayYStat" class="text-xs text-[var(--muted-foreground)]">รอปล่อย</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Virtual POP-32 Sensor Telemetry -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 shadow-sm space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-bold text-[var(--foreground)]">เซนเซอร์ POP-32 (Real-Time)</h2>
+            <span id="uiPose" class="text-xs font-mono text-[var(--muted-foreground)]">P(0,0) N</span>
+          </div>
+
+          <!-- IR Array 6 Sensors + Live ΔIR Cliff Guard -->
+          <div class="space-y-1.5">
+            <div class="text-xs text-[var(--muted-foreground)]">IR Array (A0–A5): เขียว=ขาว | แดง=เส้นดำ | ส้ม=ขอบเหวสะพาน (ΔIR&gt;88%)</div>
+            <div class="grid grid-cols-6 gap-1.5 text-center">
+              <div id="ir0" class="py-1 rounded-md text-xs font-mono font-bold border border-[var(--border)] bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">FL2<br/>3450</div>
+              <div id="ir1" class="py-1 rounded-md text-xs font-mono font-bold border border-[var(--border)] bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">FL1<br/>3450</div>
+              <div id="ir2" class="py-1 rounded-md text-xs font-mono font-bold border border-[var(--border)] bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">FR1<br/>3450</div>
+              <div id="ir3" class="py-1 rounded-md text-xs font-mono font-bold border border-[var(--border)] bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">FR2<br/>3450</div>
+              <div id="ir4" class="py-1 rounded-md text-xs font-mono font-bold border border-[var(--border)] bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">SL<br/>3450</div>
+              <div id="ir5" class="py-1 rounded-md text-xs font-mono font-bold border border-[var(--border)] bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">SR<br/>3450</div>
+            </div>
+            <div class="p-2 rounded-lg bg-[var(--background)] border border-[var(--border)] space-y-1">
+              <div class="flex items-center justify-between text-xs">
+                <span class="text-[var(--muted-foreground)]">ค่า IR เปลี่ยนแปลง (ΔIR)</span>
+                <span id="uiIrDeltaLabel" class="font-mono font-bold text-emerald-500">Δ0% ปกติ (3450)</span>
+              </div>
+              <div class="relative w-full h-2 rounded-full bg-slate-700/35 overflow-hidden">
+                <div id="uiIrDeltaBar" class="h-full rounded-full bg-emerald-500 transition-all duration-75" style="width: 0%;"></div>
+                <div class="absolute top-0 bottom-0 left-[50%] w-0.5 bg-rose-400/70" title="เกณฑ์เส้นดำ (~50%)"></div>
+                <div class="absolute top-0 bottom-0 left-[88%] w-0.5 bg-orange-400" title="เกณฑ์ขอบเหวสะพาน (>88%)"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TCS34725 + IMU Readouts -->
+          <div class="grid grid-cols-3 gap-2 text-xs">
+            <div class="p-2 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+              <div class="text-[var(--muted-foreground)]">TCS34725</div>
+              <div class="flex items-center gap-1.5 mt-1">
+                <span id="uiColorDot" class="w-3.5 h-3.5 rounded-full border border-[var(--border)] bg-white inline-block"></span>
+                <span id="uiColorName" class="font-bold font-mono text-[var(--foreground)]">WHITE</span>
+              </div>
+            </div>
+            <div class="p-2 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+              <div class="text-[var(--muted-foreground)]">IMU Yaw</div>
+              <div id="uiYaw" class="font-bold font-mono text-sm text-[var(--foreground)] mt-0.5">+0.0°</div>
+            </div>
+            <div class="p-2 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+              <div class="text-[var(--muted-foreground)]">IMU Pitch</div>
+              <div id="uiPitch" class="font-bold font-mono text-sm text-[var(--foreground)] mt-0.5">+0.0°</div>
+            </div>
+          </div>
+
+          <!-- Metrics -->
+          <div class="grid grid-cols-3 gap-2 text-xs text-center">
+            <div class="p-1.5 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+              <div class="text-[var(--muted-foreground)]">ก้าวเดิน</div>
+              <div id="uiSteps" class="font-bold font-mono text-[var(--foreground)]">0</div>
+            </div>
+            <div class="p-1.5 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+              <div class="text-[var(--muted-foreground)]">Fast BFS</div>
+              <div id="uiFastBFS" class="font-bold font-mono text-[var(--foreground)]">0</div>
+            </div>
+            <div class="p-1.5 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+              <div class="text-[var(--muted-foreground)]">เลี่ยงหลุมดำ</div>
+              <div id="uiHoles" class="font-bold font-mono text-[var(--foreground)]">0</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Algorithm Action Log -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 shadow-sm flex flex-col">
+          <div class="flex items-center justify-between mb-2">
+            <h2 class="text-sm font-bold text-[var(--foreground)]">บันทึกอัลกอริทึม (BFS Planner Log)</h2>
+            <button id="btnClearLog" class="text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer">ล้าง</button>
+          </div>
+          <div id="logBox" class="log-scroll h-40 overflow-y-auto space-y-1 text-xs font-mono bg-[var(--background)] border border-[var(--border)] rounded-lg p-2.5"></div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+<script>
+// Standalone browser theme fallback (activates ONLY if opened outside Antigravity host)
+(function ensureStandaloneTheme() {
+  const bg = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
+  if (!bg) {
+    const vars = {
+      '--background': '#0f172a',
+      '--card': '#1e293b',
+      '--foreground': '#f1f5f9',
+      '--muted-foreground': '#94a3b8',
+      '--border': '#334155',
+      '--primary': '#3b82f6',
+      '--primary-foreground': '#ffffff',
+      '--secondary': '#334155',
+      '--secondary-foreground': '#f1f5f9'
+    };
+    for (const [k, v] of Object.entries(vars)) {
+      document.documentElement.style.setProperty(k, v);
+    }
+  }
+})();
+
+// ============================================================================
+//  CONSTANTS & DIRECTIONS (Exact match with config.h & planner.cpp)
+// ============================================================================
+const DIR_N = 0, DIR_E = 1, DIR_S = 2, DIR_W = 3;
+const DIR_NE = 4, DIR_SE = 5, DIR_SW = 6, DIR_NW = 7;
+const DX = [0, 1, 0, -1, 1, 1, -1, -1];
+const DY = [1, 0, -1, 0, 1, -1, -1, 1];
+const DIR_NAME = ['N', 'E', 'S', 'W', 'NE', 'SE', 'SW', 'NW'];
+const DIR_DEG  = [0, 90, 180, -90, 45, 135, -135, -45];
+const DIAG_COMPONENTS = {
+  4: [DIR_N, DIR_E],
+  5: [DIR_S, DIR_E],
+  6: [DIR_S, DIR_W],
+  7: [DIR_N, DIR_W]
+};
+function isDiagDir(d) { return d >= 4; }
+
+const TILE_NORMAL = 0;
+const TILE_START  = 1;
+const TILE_HOLE   = 2;
+const TILE_CP     = 3;
+const TILE_DROP   = 4;
+const TILE_BUMP   = 5;
+const TILE_BRIDGE = 6;
+
+const DROP_COLORS = [
+  { id: 0, key: 'R', name: 'RED',    thai: 'แดง',    hex: '#dc2626', light: '#ef4444' },
+  { id: 1, key: 'G', name: 'GREEN',  thai: 'เขียว',  hex: '#16a34a', light: '#22c55e' },
+  { id: 2, key: 'B', name: 'BLUE',   thai: 'น้ำเงิน', hex: '#2563eb', light: '#3b82f6' },
+  { id: 3, key: 'Y', name: 'YELLOW', thai: 'เหลือง', hex: '#eab308', light: '#facc15' }
+];
+
+function wrapDeg(d) {
+  while (d > 180) d -= 360;
+  while (d <= -180) d += 360;
+  return d;
+}
+
+// ============================================================================
+//  FIELD DATA MODEL & PROCEDURAL OBEC RANDOM GENERATOR
+// ============================================================================
+let field = null;
+
+// สะพานแยกอิสระ 3 ชิ้น: bridgePart = -1 (พื้นปกติ), 0 (ขึ้นสะพาน), 1 (พื้นสะพาน 5 ซม.), 2 (ลงสะพาน)
+// rampUpDir = ทิศทางลาดขึ้นจากพื้น 0 -> 5 ซม. (0=N, 1=E, 2=S, 3=W)
+function isBridgeTile(t)  { return t && t.bridgePart >= 0; }
+function isBridgeRamp(t)  { return t && (t.bridgePart === 0 || t.bridgePart === 2); }
+function isBridgeDeck(t)  { return t && t.bridgePart === 1; }
+function tileElevationZ(t){ return (t && t.bridgePart === 1) ? 0.24 : 0; }
+function getRampUpDir(t)  {
+  if (!t) return DIR_E;
+  if (t.rampUpDir !== undefined && t.rampUpDir >= 0) return t.rampUpDir;
+  return t.bridgePart === 2 ? DIR_W : DIR_E;
+}
+
+// ระดับความสูงของขอบแผ่นสนามแต่ละด้าน (0=พื้นราบ, 1=ยอดสะพาน 5 ซม., 'SLOPE_SIDE'=ด้านข้างทางลาด ห้ามเข้า/ออก!)
+function getTileEdgeElevation(tile, faceDir) {
+  if (tile.bridgePart === 1) return 1;
+  if (isBridgeRamp(tile)) {
+    const up = getRampUpDir(tile);
+    if (faceDir === up) return 1;
+    if (faceDir === ((up + 2) & 3)) return 0;
+    return 'SLOPE_SIDE';
+  }
+  return 0;
+}
+
+// ตรวจฟิสิกส์การข้ามขอบระหว่างช่อง: 'OK' | 'BLOCKED_SIDE' (ชนข้างสะพานขึ้นไม่ได้!) | 'FALL_OFF' (ตกสะพาน -> ต้อง RETRY!)
+function checkBridgeTransition(f, x, y, d) {
+  const nx = x + DX[d], ny = y + DY[d];
+  if (nx < 0 || nx >= f.W || ny < 0 || ny >= f.H) return 'BLOCKED_SIDE';
+  const eOut = getTileEdgeElevation(f.tiles[y][x], d);
+  const eIn  = getTileEdgeElevation(f.tiles[ny][nx], (d + 2) & 3);
+  if (eOut === 0 && eIn === 0) return 'OK';
+  if (eOut === 1 && eIn === 1) return 'OK';
+  if (eOut === 0 && (eIn === 1 || eIn === 'SLOPE_SIDE')) return 'BLOCKED_SIDE';
+  if (eOut === 1 || eOut === 'SLOPE_SIDE') return 'FALL_OFF';
+  return 'BLOCKED_SIDE';
+}
+
+function createEmptyField(W, H) {
+  const walls = Array.from({ length: H }, () => Array(W).fill(0));
+  const tiles = Array.from({ length: H }, () =>
+    Array.from({ length: W }, () => ({
+      kind: TILE_NORMAL,
+      dropColor: -1,      // 0..3
+      dropWall: -1,       // which edge holds the 100mm color band
+      bridgeAxis: 'x',
+      bridgePart: -1,     // -1=ground, 0=ramp up, 1=flat deck (5cm), 2=ramp down
+      rampUpDir: DIR_E    // uphill direction (N/E/S/W) for ramp tiles
+    }))
+  );
+  const f = { W, H, walls, tiles, startX: 0, startY: 0, droppedOnField: [] };
+  for (let x = 0; x < W; x++) {
+    addWall(f, x, 0, DIR_S);
+    addWall(f, x, H - 1, DIR_N);
+  }
+  for (let y = 0; y < H; y++) {
+    addWall(f, 0, y, DIR_W);
+    addWall(f, W - 1, y, DIR_E);
+  }
+  return f;
+}
+
+function addWall(f, x, y, d) {
+  f.walls[y][x] |= (1 << d);
+  const nx = x + DX[d], ny = y + DY[d];
+  if (nx >= 0 && nx < f.W && ny >= 0 && ny < f.H) {
+    f.walls[ny][nx] |= (1 << ((d + 2) & 3));
+  }
+}
+
+function removeWall(f, x, y, d) {
+  const nx = x + DX[d], ny = y + DY[d];
+  if (nx < 0 || nx >= f.W || ny < 0 || ny >= f.H) return;
+  f.walls[y][x] &= ~(1 << d);
+  f.walls[ny][nx] &= ~(1 << ((d + 2) & 3));
+}
+
+function toggleWall(f, x, y, d) {
+  const nx = x + DX[d], ny = y + DY[d];
+  if (nx < 0 || nx >= f.W || ny < 0 || ny >= f.H) return;
+  if (f.walls[y][x] & (1 << d)) removeWall(f, x, y, d);
+  else addWall(f, x, y, d);
+}
+
+// Official OBEC High School Preset (PDF Page 7: 8x4 + 3-Tile Flat-Top Bridge)
+function buildPDFPage7Field() {
+  const f = createEmptyField(8, 4);
+  f.startX = 0; f.startY = 0;
+
+  // Drop zones & START pockets
+  addWall(f, 0, 0, DIR_E); // START opens N only
+  addWall(f, 1, 0, DIR_E); // GREEN opens N only
+  addWall(f, 2, 0, DIR_N); // BLUE opens E only
+  addWall(f, 7, 0, DIR_W); // RED opens N only
+  addWall(f, 6, 3, DIR_W);
+  addWall(f, 6, 3, DIR_S); // YELLOW opens E only
+
+  // Interior walls matching Page 7 layout
+  addWall(f, 0, 1, DIR_E);
+  addWall(f, 0, 2, DIR_E);
+  addWall(f, 1, 2, DIR_N);
+  addWall(f, 2, 2, DIR_E);
+  addWall(f, 3, 3, DIR_W);
+  addWall(f, 3, 2, DIR_S);
+  addWall(f, 4, 3, DIR_S);
+  addWall(f, 5, 3, DIR_E);
+  addWall(f, 5, 1, DIR_E);
+  addWall(f, 5, 2, DIR_E);
+  addWall(f, 6, 0, DIR_E);
+
+  // 3-Tile Bridge: (2,1)=ขึ้น -> (3,1)=พื้นเรียบยอดสะพาน -> (4,1)=ลง (ปิดขอบ N/S ทั้ง 3 ช่อง)
+  addWall(f, 2, 1, DIR_N); addWall(f, 2, 1, DIR_S);
+  addWall(f, 3, 1, DIR_N); addWall(f, 3, 1, DIR_S);
+  addWall(f, 4, 1, DIR_N); addWall(f, 4, 1, DIR_S);
+
+  f.tiles[0][0].kind = TILE_START;
+  f.tiles[0][1] = { kind: TILE_DROP, dropColor: 1, dropWall: DIR_S, bridgeAxis: 'x', bridgePart: -1 };
+  f.tiles[0][2] = { kind: TILE_DROP, dropColor: 2, dropWall: DIR_W, bridgeAxis: 'x', bridgePart: -1 };
+  f.tiles[0][7] = { kind: TILE_DROP, dropColor: 0, dropWall: DIR_S, bridgeAxis: 'x', bridgePart: -1 };
+  f.tiles[3][6] = { kind: TILE_DROP, dropColor: 3, dropWall: DIR_W, bridgeAxis: 'x', bridgePart: -1 };
+  f.tiles[3][3].kind = TILE_CP;
+  f.tiles[1][6].kind = TILE_CP;
+  f.tiles[2][4].kind = TILE_HOLE;
+  f.tiles[2][6].kind = TILE_BUMP;
+
+  f.tiles[1][2].bridgePart = 0; f.tiles[1][2].rampUpDir = DIR_E; // ลาดขึ้น (W->E)
+  f.tiles[1][3].bridgePart = 1;                                  // พื้นเรียบยอดสะพาน 5 ซม.
+  f.tiles[1][4].bridgePart = 2; f.tiles[1][4].rampUpDir = DIR_W; // ลาดลง (W->E สูงซ้ายต่ำขวา)
+  return f;
+}
+
+// Guaranteed-solvable Procedural OBEC Random Field Generator
+// สะพานยกระดับ 5 ซม. แบบหักเลี้ยว (ขึ้น -> บล็อกพื้นสะพาน -> เลี้ยวขวา -> ลง) โดยไม่มีเส้นดำบนสะพานเลย + สุ่มจุด START!
+function generateRandomField(W, H, level) {
+  for (let attempt = 0; attempt < 120; attempt++) {
+    const f = createEmptyField(W, H);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) f.walls[y][x] = 0x0F;
+
+    const reserved = new Set();
+    const holes = new Set();
+    const bridgeCells = [];
+    let bridgeDesc = '';
+
+    // 1. Place Challenging L-Shaped Right-Turn Elevated Bridge (ขึ้น -> พื้นสะพาน(เลี้ยวขวา) -> [พื้นสะพาน] -> ลง)
+    if (level === 'high' && W >= 6 && H >= 4) {
+      const candidates = [];
+      const inB = (x, y) => x >= 0 && x < W && y >= 0 && y < H;
+
+      for (let enterDir = 0; enterDir < 4; enterDir++) {
+        const rightDir = (enterDir + 1) & 3; // เลี้ยวขวา 90° บนยอดสะพาน!
+        const downUpDir = (rightDir + 2) & 3; // ทิศลาดขึ้นของทางลง (หันปลายสูงเข้าหาพื้นสะพาน)
+
+        // แบบ A (4 ชิ้น): ขึ้น -> บล็อกมุมเลี้ยวขวา -> บล็อกพื้นสะพาน -> ลง  (และแบบ B 3 ชิ้น: ขึ้น -> บล็อกมุมเลี้ยวขวา -> ลง)
+        for (const extraDeck of [1, 0]) {
+          for (let ay = 0; ay < H; ay++) {
+            for (let ax = 0; ax < W; ax++) {
+              const ux = ax + DX[enterDir], uy = ay + DY[enterDir];
+              const cx = ux + DX[enterDir], cy = uy + DY[enterDir];
+              const m1x = cx + DX[rightDir], m1y = cy + DY[rightDir];
+              const dx = extraDeck ? (m1x + DX[rightDir]) : m1x;
+              const dy = extraDeck ? (m1y + DY[rightDir]) : m1y;
+              const ex = dx + DX[rightDir], ey = dy + DY[rightDir];
+
+              if (!inB(ux, uy) || !inB(cx, cy) || !inB(m1x, m1y) || !inB(dx, dy) || !inB(ex, ey)) continue;
+              // กันไม่ให้แนวสะพานปิดตัดสนามขาดครึ่งง่ายเกินไป: พยายามเว้นขอบหรือเลือกตำแหน่งหลากหลาย
+              const chain = extraDeck
+                ? [
+                    { x: ax, y: ay, part: -1 },
+                    { x: ux, y: uy, part: 0, upDir: enterDir },
+                    { x: cx, y: cy, part: 1 },
+                    { x: m1x, y: m1y, part: 1 },
+                    { x: dx, y: dy, part: 2, upDir: downUpDir },
+                    { x: ex, y: ey, part: -1 }
+                  ]
+                : [
+                    { x: ax, y: ay, part: -1 },
+                    { x: ux, y: uy, part: 0, upDir: enterDir },
+                    { x: cx, y: cy, part: 1 },
+                    { x: dx, y: dy, part: 2, upDir: downUpDir },
+                    { x: ex, y: ey, part: -1 }
+                  ];
+              candidates.push({ chain, extraDeck, enterDir, rightDir });
+            }
+          }
+        }
+      }
+
+      if (candidates.length > 0) {
+        // ให้น้ำหนักแบบ 4 ชิ้น (ขึ้น->บล็อกมุม->บล็อกทางตรง->ลง) 65% และแบบ 3 ชิ้น (ขึ้น->บล็อกมุม->ลง) 35%
+        const pool4 = candidates.filter(c => c.extraDeck === 1);
+        const pool3 = candidates.filter(c => c.extraDeck === 0);
+        const pickPool = (pool4.length > 0 && (Math.random() < 0.65 || pool3.length === 0)) ? pool4 : pool3;
+        const chosen = pickPool[Math.floor(Math.random() * pickPool.length)];
+
+        for (const node of chosen.chain) {
+          reserved.add(`${node.x},${node.y}`);
+          if (node.part >= 0) {
+            f.tiles[node.y][node.x].bridgePart = node.part;
+            if (node.upDir !== undefined) {
+              f.tiles[node.y][node.x].rampUpDir = node.upDir;
+              f.tiles[node.y][node.x].bridgeAxis = (node.upDir === DIR_N || node.upDir === DIR_S) ? 'y' : 'x';
+            }
+            bridgeCells.push([node.x, node.y]);
+          }
+        }
+        // เปิดทางเดินเฉพาะแนวเชื่อมสะพานจริง (approach -> up -> deck(s) -> down -> exit)
+        for (let i = 0; i < chosen.chain.length - 1; i++) {
+          const a = chosen.chain[i], b = chosen.chain[i + 1];
+          const stepDx = b.x - a.x, stepDy = b.y - a.y;
+          for (let d = 0; d < 4; d++) {
+            if (DX[d] === stepDx && DY[d] === stepDy) {
+              removeWall(f, a.x, a.y, d);
+              break;
+            }
+          }
+        }
+        bridgeDesc = chosen.extraDeck
+          ? `สะพานเลี้ยวขวา 4 ชิ้น (ขึ้น ${DIR_NAME[chosen.enterDir]} → เลี้ยวขวา ${DIR_NAME[chosen.rightDir]} → ลง, ไร้เส้นดำ!)`
+          : `สะพานเลี้ยวขวา 3 ชิ้น (ขึ้น ${DIR_NAME[chosen.enterDir]} → เลี้ยวขวา ${DIR_NAME[chosen.rightDir]} → ลง, ไร้เส้นดำ!)`;
+      }
+    }
+
+    const isBr = (x, y) => f.tiles[y][x].bridgePart >= 0;
+
+    // 1.5 Randomize START position anywhere valid (ไม่ทับสะพาน/ทางขึ้นลง และมีทางออกชัดเจน)
+    const startPool = [];
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        if (reserved.has(`${x},${y}`) || isBr(x, y)) continue;
+        let hasValidExit = false;
+        for (let d = 0; d < 4; d++) {
+          const nx = x + DX[d], ny = y + DY[d];
+          if (nx >= 0 && nx < W && ny >= 0 && ny < H && !isBr(nx, ny)) {
+            hasValidExit = true;
+            break;
+          }
+        }
+        if (hasValidExit) startPool.push([x, y]);
+      }
+    }
+    if (startPool.length === 0) continue;
+    const [sx, sy] = startPool[Math.floor(Math.random() * startPool.length)];
+    f.startX = sx;
+    f.startY = sy;
+    f.tiles[sy][sx].kind = TILE_START;
+    const startKey = `${sx},${sy}`;
+    reserved.add(startKey);
+
+    // 2. Place 1-2 Black Holes
+    const holeTarget = (W * H >= 40) ? 2 : 1;
+    let tries = 0;
+    while (holes.size < holeTarget && tries++ < 80) {
+      const hx = 1 + Math.floor(Math.random() * (W - 2));
+      const hy = 1 + Math.floor(Math.random() * (H - 2));
+      const key = `${hx},${hy}`;
+      if (reserved.has(key) || holes.has(key)) continue;
+      holes.add(key);
+      reserved.add(key);
+      f.tiles[hy][hx].kind = TILE_HOLE;
+    }
+
+    // 3. Carve randomized spanning tree starting from randomized START (sx, sy)
+    const startExitDirs = [DIR_N, DIR_E, DIR_S, DIR_W]
+      .filter(d => {
+        const nx = sx + DX[d], ny = sy + DY[d];
+        return nx >= 0 && nx < W && ny >= 0 && ny < H &&
+               !holes.has(`${nx},${ny}`) && !isBr(nx, ny);
+      })
+      .sort(() => Math.random() - 0.5);
+    if (startExitDirs.length === 0) continue;
+
+    const exitDir = startExitDirs[0];
+    const ex0 = sx + DX[exitDir], ey0 = sy + DY[exitDir];
+    const visited = new Set([startKey, `${ex0},${ey0}`]);
+    removeWall(f, sx, sy, exitDir);
+    const stack = [[ex0, ey0]];
+
+    const canLink = (x, y, d) => {
+      const nx = x + DX[d], ny = y + DY[d];
+      if (nx < 0 || nx >= W || ny < 0 || ny >= H) return false;
+      if (nx === sx && ny === sy) return false;
+      if (holes.has(`${nx},${ny}`)) return false;
+      if (checkBridgeTransition(f, x, y, d) !== 'OK') return false;
+      return true;
+    };
+
+    while (stack.length > 0) {
+      const [cx, cy] = stack[stack.length - 1];
+      // เดินข้ามสะพานหักเลี้ยว (ทุกทิศ N/E/S/W) เฉพาะด้านที่ระดับความสูงเชื่อมต่อกันจริง!
+      if (isBr(cx, cy)) {
+        let pushed = false;
+        const bDirs = [DIR_N, DIR_E, DIR_S, DIR_W].sort(() => Math.random() - 0.5);
+        for (const d of bDirs) {
+          if (f.walls[cy][cx] & (1 << d)) continue;
+          if (checkBridgeTransition(f, cx, cy, d) !== 'OK') continue;
+          const nx = cx + DX[d], ny = cy + DY[d];
+          if (nx >= 0 && nx < W && ny >= 0 && ny < H && !visited.has(`${nx},${ny}`)) {
+            visited.add(`${nx},${ny}`);
+            stack.push([nx, ny]);
+            pushed = true;
+            break;
+          }
+        }
+        if (!pushed) stack.pop();
+        continue;
+      }
+
+      const dirs = [DIR_N, DIR_E, DIR_S, DIR_W].sort(() => Math.random() - 0.5);
+      let carved = false;
+      for (const d of dirs) {
+        if (!canLink(cx, cy, d)) continue;
+        const nx = cx + DX[d], ny = cy + DY[d];
+        if (!visited.has(`${nx},${ny}`)) {
+          removeWall(f, cx, cy, d);
+          visited.add(`${nx},${ny}`);
+          stack.push([nx, ny]);
+          carved = true;
+          break;
+        }
+      }
+      if (!carved) stack.pop();
+    }
+
+    const expectedVis = W * H - holes.size;
+    if (visited.size < expectedVis) continue;
+
+    // 4. Add random loop openings (creates islands/cycles)
+    const loopCount = Math.floor((W * H) * 0.22);
+    for (let i = 0; i < loopCount; i++) {
+      const cx = Math.floor(Math.random() * W);
+      const cy = Math.floor(Math.random() * H);
+      if ((cx === sx && cy === sy) || holes.has(`${cx},${cy}`) || isBr(cx, cy)) continue;
+      const d = Math.floor(Math.random() * 4);
+      if (!canLink(cx, cy, d)) continue;
+      const nx = cx + DX[d], ny = cy + DY[d];
+      if (isBr(nx, ny)) continue;
+      removeWall(f, cx, cy, d);
+    }
+
+    // Open 1-2 faces bordering black holes
+    for (const hKey of holes) {
+      const [hx, hy] = hKey.split(',').map(Number);
+      const dirs = [DIR_N, DIR_E, DIR_S, DIR_W].sort(() => Math.random() - 0.5);
+      let opened = 0;
+      for (const d of dirs) {
+        const nx = hx + DX[d], ny = hy + DY[d];
+        if (nx >= 0 && nx < W && ny >= 0 && ny < H &&
+            !(nx === sx && ny === sy) && !holes.has(`${nx},${ny}`) && !isBr(nx, ny)) {
+          removeWall(f, hx, hy, d);
+          if (++opened >= 2) break;
+        }
+      }
+    }
+
+    const isConnected = () => {
+      const seen = new Set([startKey]);
+      const q = [[sx, sy]];
+      while (q.length) {
+        const [x, y] = q.shift();
+        for (let d = 0; d < 4; d++) {
+          if (f.walls[y][x] & (1 << d)) continue;
+          if (checkBridgeTransition(f, x, y, d) !== 'OK') continue;
+          const nx = x + DX[d], ny = y + DY[d];
+          if (nx < 0 || nx >= W || ny < 0 || ny >= H) continue;
+          if (holes.has(`${nx},${ny}`)) continue;
+          const k = `${nx},${ny}`;
+          if (!seen.has(k)) { seen.add(k); q.push([nx, ny]); }
+        }
+      }
+      return seen.size === expectedVis;
+    };
+
+    // 5. Place 4 Authentic 3-Wall U-Pocket Drop Zones (R, G, B, Y)
+    const candidates = [];
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const k = `${x},${y}`;
+        if (reserved.has(k)) continue;
+        const edgeBonus = (x === 0 || x === W - 1 || y === 0 || y === H - 1) ? 0 : 1;
+        candidates.push({ x, y, prio: edgeBonus + Math.random() * 0.8 });
+      }
+    }
+    candidates.sort((a, b) => a.prio - b.prio);
+
+    const dropPlaced = [];
+    for (const cand of candidates) {
+      if (dropPlaced.length >= 4) break;
+      const { x, y } = cand;
+      const openDirs = [];
+      for (let d = 0; d < 4; d++) {
+        const nx = x + DX[d], ny = y + DY[d];
+        if (nx >= 0 && nx < W && ny >= 0 && ny < H &&
+            !(f.walls[y][x] & (1 << d)) && !holes.has(`${nx},${ny}`) && !isBr(nx, ny)) {
+          // กันไม่ให้แถบสีด้านตรงข้ามทางเข้าชนด้านข้างสะพาน (เพราะสะพานไม่มีเส้นดำ!)
+          const opp = (d + 2) & 3;
+          const ox = x + DX[opp], oy = y + DY[opp];
+          if (ox >= 0 && ox < W && oy >= 0 && oy < H && isBr(ox, oy)) continue;
+          openDirs.push(d);
+        }
+      }
+      if (openDirs.length === 0) continue;
+
+      const savedWalls = [];
+      for (let d = 0; d < 4; d++) savedWalls.push((f.walls[y][x] & (1 << d)) !== 0);
+
+      const keepDir = openDirs[Math.floor(Math.random() * openDirs.length)];
+      for (let d = 0; d < 4; d++) if (d !== keepDir) addWall(f, x, y, d);
+
+      if (isConnected()) {
+        const colorIdx = dropPlaced.length;
+        f.tiles[y][x] = {
+          kind: TILE_DROP,
+          dropColor: colorIdx,
+          dropWall: (keepDir + 2) & 3,
+          bridgeAxis: 'x',
+          bridgePart: -1
+        };
+        reserved.add(`${x},${y}`);
+        dropPlaced.push([x, y]);
+      } else {
+        for (let d = 0; d < 4; d++) if (!savedWalls[d]) removeWall(f, x, y, d);
+      }
+    }
+
+    if (dropPlaced.length < 4) continue;
+
+    // 6. Place 2 Check Points
+    const cpPool = [];
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        if (!reserved.has(`${x},${y}`)) cpPool.push([x, y]);
+      }
+    }
+    cpPool.sort(() => Math.random() - 0.5);
+    if (cpPool.length < 2) continue;
+
+    const cp1 = cpPool[0];
+    let cp2 = cpPool[1];
+    for (const c of cpPool.slice(1)) {
+      if (Math.abs(c[0] - cp1[0]) + Math.abs(c[1] - cp1[1]) >= 3) { cp2 = c; break; }
+    }
+    f.tiles[cp1[1]][cp1[0]].kind = TILE_CP;
+    f.tiles[cp2[1]][cp2[0]].kind = TILE_CP;
+    reserved.add(`${cp1[0]},${cp1[1]}`);
+    reserved.add(`${cp2[0]},${cp2[1]}`);
+
+    // 7. Place 1-2 Speed Bump tiles if Mid or High School
+    if (level === 'mid' || level === 'high') {
+      const bumpPool = cpPool.filter(([x, y]) => !reserved.has(`${x},${y}`));
+      const bumpCount = Math.min(2, bumpPool.length);
+      for (let i = 0; i < bumpCount; i++) {
+        const [bx2, by2] = bumpPool[i];
+        f.tiles[by2][bx2].kind = TILE_BUMP;
+        reserved.add(`${bx2},${by2}`);
+      }
+    }
+
+    // 8. ลบเส้นขอบดำทั้งหมดออกจากตัวสะพาน! (สะพานจริงไม่มีเส้นดำ — หุ่นต้องใช้เซนเซอร์ ΔIR จับขอบเหว 5 ซม. และเลี้ยวขวาบนยอดสะพานเอง!)
+    for (const [bx, by] of bridgeCells) {
+      for (let d = 0; d < 4; d++) {
+        const nx = bx + DX[d], ny = by + DY[d];
+        if (nx >= 0 && nx < W && ny >= 0 && ny < H) {
+          const nb = f.tiles[ny][nx];
+          // คงขอบไว้เฉพาะกรณีช่องพื้นล่างติดกันเป็นโซนปล่อยสีที่แถบสีหันเข้าด้านนี้ (ปกติกันไว้แล้วในข้อ 5)
+          if (nb.kind === TILE_DROP && nb.dropWall === ((d + 2) & 3)) continue;
+          removeWall(f, bx, by, d);
+        }
+      }
+    }
+    f.bridgeDesc = bridgeDesc;
+
+    return f;
+  }
+  return buildPDFPage7Field();
+}
+
+// ============================================================================
+//  EXACT JS PORT OF RescuePlanner (planner.cpp)
+// ============================================================================
+class RescuePlannerJS {
+  constructor() {
+    this.GRID_W = 24;
+    this.GRID_H = 24;
+    this.START_X = 12;
+    this.START_Y = 12;
+    this.returnToStartBeforeFlag = true;
+    this.initFresh();
+  }
+
+  initFresh() {
+    this.grid = Array.from({ length: this.GRID_H }, () =>
+      Array.from({ length: this.GRID_W }, () => ({
+        wallMask: 0, checkedMask: 0, visited: 0, type: 'NORMAL'
+      }))
+    );
+    this.curX = this.START_X;
+    this.curY = this.START_Y;
+    this.curDir = DIR_N;
+    this.cpCoords = [];
+    this.droppedMask = 0;
+    this.pathBuf = [];
+    this.pathIdx = 0;
+    this.returningToStart = false;
+    this.flagRaised = false;
+    this.grid[this.START_Y][this.START_X].visited = 1;
+    this.grid[this.START_Y][this.START_X].type = 'START';
+  }
+
+  resetPoseForRetry() {
+    this.curX = this.START_X;
+    this.curY = this.START_Y;
+    this.curDir = DIR_N;
+    this.pathBuf = [];
+    this.pathIdx = 0;
+    this.returningToStart = false;
+  }
+
+  isMissionComplete() { return this.cpCoords.length >= 2 && this.droppedMask === 0x0F; }
+  isReadyToRaiseFlag() {
+    return this.isMissionComplete() && (!this.returnToStartBeforeFlag || this.isAtStart());
+  }
+  isAtStart() { return this.curX === this.START_X && this.curY === this.START_Y; }
+  setDir(d) { this.curDir = d; }
+  needsDrop(c) { return c >= 0 && c <= 3 && ((this.droppedMask & (1 << c)) === 0); }
+
+  markDropped(c) {
+    if (c >= 0 && c <= 3) {
+      this.droppedMask |= (1 << c);
+      this.grid[this.curY][this.curX].type = 'DROP_' + c;
+    }
+  }
+
+  recordCheckpoint(x, y) {
+    if (this.cpCoords.some(p => p[0] === x && p[1] === y)) return false;
+    this.grid[y][x].type = 'CP';
+    if (this.cpCoords.length < 2) {
+      this.cpCoords.push([x, y]);
+      return true;
+    }
+    return false;
+  }
+
+  getScore() {
+    let drops = 0;
+    for (let b = 0; b < 4; b++) if (this.droppedMask & (1 << b)) drops++;
+    return this.cpCoords.length * 15 + drops * 15 + (this.flagRaised ? 10 : 0);
+  }
+
+  inBounds(x, y) { return x >= 0 && x < this.GRID_W && y >= 0 && y < this.GRID_H; }
+
+  isEdgeOpenKnown(x, y, d) {
+    if (!this.inBounds(x, y) || isDiagDir(d)) return false;
+    const bit = 1 << d;
+    return ((this.grid[y][x].checkedMask & bit) !== 0) && ((this.grid[y][x].wallMask & bit) === 0);
+  }
+
+  canMoveDiagonal(x, y, d) {
+    if (!isDiagDir(d)) return false;
+    const [d1, d2] = DIAG_COMPONENTS[d];
+    const bx = x + DX[d1], by = y + DY[d1];
+    const cx = x + DX[d2], cy = y + DY[d2];
+    const dx = x + DX[d],  dy = y + DY[d];
+    if (!this.inBounds(bx, by) || !this.inBounds(cx, cy) || !this.inBounds(dx, dy)) return false;
+    const bad = (t) => t === 'HOLE' || t === 'BRIDGE';
+    if (bad(this.grid[y][x].type) || bad(this.grid[by][bx].type) ||
+        bad(this.grid[cy][cx].type) || bad(this.grid[dy][dx].type)) return false;
+    return this.isEdgeOpenKnown(x, y, d1) &&
+           this.isEdgeOpenKnown(x, y, d2) &&
+           this.isEdgeOpenKnown(bx, by, d2) &&
+           this.isEdgeOpenKnown(cx, cy, d1);
+  }
+
+  setEdge(x, y, d, isWall) {
+    if (!this.inBounds(x, y) || isDiagDir(d)) return;
+    const bit = 1 << d;
+    this.grid[y][x].checkedMask |= bit;
+    if (isWall) this.grid[y][x].wallMask |= bit;
+    else this.grid[y][x].wallMask &= ~bit;
+    const nx = x + DX[d], ny = y + DY[d];
+    if (this.inBounds(nx, ny)) {
+      const obit = 1 << ((d + 2) & 3);
+      this.grid[ny][nx].checkedMask |= obit;
+      if (isWall) this.grid[ny][nx].wallMask |= obit;
+      else this.grid[ny][nx].wallMask &= ~obit;
+    }
+  }
+
+  recordWall(d) {
+    if (!isDiagDir(d)) this.setEdge(this.curX, this.curY, d, true);
+    this.pathBuf = [];
+    this.pathIdx = 0;
+  }
+
+  recordBlackHoleAhead(d) {
+    const nx = this.curX + DX[d], ny = this.curY + DY[d];
+    this.setEdge(this.curX, this.curY, d, true);
+    if (this.inBounds(nx, ny)) {
+      const c = this.grid[ny][nx];
+      c.type = 'HOLE';
+      c.visited = 1;
+      c.wallMask = 0x0F;
+      c.checkedMask = 0x0F;
+      for (let k = 0; k < 4; k++) this.setEdge(nx, ny, k, true);
+    }
+    this.pathBuf = [];
+    this.pathIdx = 0;
+  }
+
+  recordStepSuccess(d, cellsMoved, sawCP, dropColor) {
+    this.curDir = d;
+    if (isDiagDir(d)) {
+      const nx = this.curX + DX[d], ny = this.curY + DY[d];
+      if (this.inBounds(nx, ny)) {
+        this.curX = nx; this.curY = ny;
+        this.grid[ny][nx].visited = 1;
+        if (this.pathIdx < this.pathBuf.length && this.pathBuf[this.pathIdx] === d) this.pathIdx++;
+        else { this.pathBuf = []; this.pathIdx = 0; }
+      }
+      return (sawCP && !this.isAtStart()) ? this.recordCheckpoint(this.curX, this.curY) : false;
+    }
+    for (let s = 0; s < cellsMoved; s++) {
+      const nx = this.curX + DX[d], ny = this.curY + DY[d];
+      if (!this.inBounds(nx, ny)) break;
+      this.setEdge(this.curX, this.curY, d, false);
+      this.curX = nx; this.curY = ny;
+      this.grid[ny][nx].visited = 1;
+      if (cellsMoved >= 2 && s < cellsMoved - 1) {
+        this.grid[ny][nx].type = 'BRIDGE';
+        this.setEdge(nx, ny, (d + 3) & 3, true);
+        this.setEdge(nx, ny, (d + 1) & 3, true);
+      }
+      if (this.pathIdx < this.pathBuf.length && this.pathBuf[this.pathIdx] === d) {
+        this.pathIdx++;
+      } else {
+        this.pathBuf = [];
+        this.pathIdx = 0;
+      }
+    }
+    const newCP = (sawCP && !this.isAtStart()) ? this.recordCheckpoint(this.curX, this.curY) : false;
+    return newCP;
+  }
+
+  hasUncheckedToUnvisited(x, y) {
+    const t = this.grid[y][x].type;
+    if (t === 'HOLE' || t === 'BRIDGE') return false;
+    for (let k = 0; k < 4; k++) {
+      if (this.grid[y][x].checkedMask & (1 << k)) continue;
+      const nx = x + DX[k], ny = y + DY[k];
+      if (!this.inBounds(nx, ny)) continue;
+      if (this.grid[ny][nx].type === 'HOLE') continue;
+      if (!this.grid[ny][nx].visited) return true;
+    }
+    return false;
+  }
+
+  hasAnyUnchecked(x, y) {
+    const t = this.grid[y][x].type;
+    if (t === 'HOLE' || t === 'BRIDGE') return false;
+    for (let k = 0; k < 4; k++) {
+      if (this.grid[y][x].checkedMask & (1 << k)) continue;
+      const nx = x + DX[k], ny = y + DY[k];
+      if (!this.inBounds(nx, ny) || this.grid[ny][nx].type === 'HOLE') continue;
+      return true;
+    }
+    return false;
+  }
+
+  // 8-Direction Weighted Dijkstra (รองรับทั้งเดินตรง 90° และเฉียงซิกแซก 45°)
+  _runDijkstra8(isGoalFn) {
+    const dist = Array.from({ length: this.GRID_H }, () => Array(this.GRID_W).fill(Infinity));
+    const settled = Array.from({ length: this.GRID_H }, () => Array(this.GRID_W).fill(false));
+    const parent = new Map();
+    dist[this.curY][this.curX] = 0;
+    let goal = null;
+
+    while (true) {
+      let best = Infinity, bx = -1, by = -1;
+      for (let y = 0; y < this.GRID_H; y++) {
+        for (let x = 0; x < this.GRID_W; x++) {
+          if (!settled[y][x] && dist[y][x] < best) { best = dist[y][x]; bx = x; by = y; }
+        }
+      }
+      if (bx < 0) break;
+      settled[by][bx] = true;
+      if (isGoalFn(bx, by)) { goal = [bx, by]; break; }
+
+      // 4 cardinal dirs (cost 1.0)
+      for (let d = 0; d < 4; d++) {
+        if (!this.isEdgeOpenKnown(bx, by, d)) continue;
+        const nx = bx + DX[d], ny = by + DY[d];
+        if (!this.inBounds(nx, ny) || settled[ny][nx] || this.grid[ny][nx].type === 'HOLE') continue;
+        const nd = best + 1.0;
+        if (nd < dist[ny][nx]) {
+          dist[ny][nx] = nd;
+          parent.set(`${nx},${ny}`, [bx, by, d]);
+        }
+      }
+      // 4 diagonal 45° dirs (cost 1.414 -> 30% shorter than 2.0!)
+      for (let d = 4; d < 8; d++) {
+        if (!this.canMoveDiagonal(bx, by, d)) continue;
+        const nx = bx + DX[d], ny = by + DY[d];
+        if (settled[ny][nx]) continue;
+        const nd = best + 1.414;
+        if (nd < dist[ny][nx]) {
+          dist[ny][nx] = nd;
+          parent.set(`${nx},${ny}`, [bx, by, d]);
+        }
+      }
+    }
+
+    if (!goal) { this.pathBuf = []; this.pathIdx = 0; return false; }
+    const rev = [];
+    let [cx, cy] = goal;
+    while (!(cx === this.curX && cy === this.curY)) {
+      const [px, py, d] = parent.get(`${cx},${cy}`);
+      rev.push(d);
+      cx = px; cy = py;
+    }
+    this.pathBuf = rev.reverse();
+    this.pathIdx = 0;
+    return this.pathBuf.length > 0;
+  }
+
+  computeBFS(includeVisitedEdges) {
+    return this._runDijkstra8((x, y) => {
+      if (x === this.curX && y === this.curY) return false;
+      return includeVisitedEdges ? this.hasAnyUnchecked(x, y) : this.hasUncheckedToUnvisited(x, y);
+    });
+  }
+
+  computeBFSToTarget(targetX, targetY) {
+    if (!this.inBounds(targetX, targetY) || (this.curX === targetX && this.curY === targetY)) {
+      this.pathBuf = []; this.pathIdx = 0;
+      return false;
+    }
+    return this._runDijkstra8((x, y) => x === targetX && y === targetY);
+  }
+
+  planNext() {
+    if (this.isMissionComplete()) {
+      if (this.returnToStartBeforeFlag && !this.isAtStart()) {
+        if (!this.returningToStart || this.pathIdx >= this.pathBuf.length) {
+          this.returningToStart = true;
+          this.computeBFSToTarget(this.START_X, this.START_Y);
+        }
+        if (this.pathIdx < this.pathBuf.length) {
+          const d = this.pathBuf[this.pathIdx];
+          const nx = this.curX + DX[d], ny = this.curY + DY[d];
+          const fast = isDiagDir(d) || (this.inBounds(nx, ny) && this.grid[ny][nx].type !== 'BRIDGE');
+          return { type: 'MOVE', dir: d, fast, returningHome: true };
+        }
+      }
+      this.returningToStart = false;
+      return { type: 'RAISE_FLAG', dir: this.curDir, fast: false };
+    }
+
+    if (this.pathIdx < this.pathBuf.length) {
+      const d = this.pathBuf[this.pathIdx];
+      const nx = this.curX + DX[d], ny = this.curY + DY[d];
+      const ok = isDiagDir(d)
+        ? this.canMoveDiagonal(this.curX, this.curY, d)
+        : (this.inBounds(nx, ny) && (this.grid[this.curY][this.curX].wallMask & (1 << d)) === 0 && this.grid[ny][nx].type !== 'HOLE');
+      if (ok) {
+        const fast = isDiagDir(d) || (!!this.grid[ny][nx].visited && this.grid[ny][nx].type !== 'BRIDGE');
+        return { type: 'MOVE', dir: d, fast };
+      }
+      this.pathBuf = []; this.pathIdx = 0;
+    }
+
+    const baseDir = isDiagDir(this.curDir) ? (this.curDir & 3) : this.curDir;
+
+    // 3.1 Straight ahead unchecked
+    {
+      const d = baseDir;
+      const nx = this.curX + DX[d], ny = this.curY + DY[d];
+      if ((this.grid[this.curY][this.curX].checkedMask & (1 << d)) === 0 && this.inBounds(nx, ny) && this.grid[ny][nx].type !== 'HOLE') {
+        return { type: 'MOVE', dir: d, fast: false };
+      }
+    }
+
+    // 3.2 Unchecked to unvisited (Front -> Right -> Left -> Back)
+    const order = [baseDir, (baseDir + 1) & 3, (baseDir + 3) & 3, (baseDir + 2) & 3];
+    for (const d of order) {
+      if (this.grid[this.curY][this.curX].checkedMask & (1 << d)) continue;
+      const nx = this.curX + DX[d], ny = this.curY + DY[d];
+      if (!this.inBounds(nx, ny) || this.grid[ny][nx].type === 'HOLE') continue;
+      if (!this.grid[ny][nx].visited) return { type: 'MOVE', dir: d, fast: false };
+    }
+
+    // 4. 8-Dir Dijkstra to nearest frontier
+    if (this.computeBFS(false)) {
+      const d = this.pathBuf[this.pathIdx];
+      const nx = this.curX + DX[d], ny = this.curY + DY[d];
+      const fast = isDiagDir(d) || (!!this.grid[ny][nx].visited && this.grid[ny][nx].type !== 'BRIDGE');
+      return { type: 'MOVE', dir: d, fast };
+    }
+
+    // 5. Fallback any unchecked edge
+    for (const d of order) {
+      if (this.grid[this.curY][this.curX].checkedMask & (1 << d)) continue;
+      const nx = this.curX + DX[d], ny = this.curY + DY[d];
+      if (!this.inBounds(nx, ny) || this.grid[ny][nx].type === 'HOLE') continue;
+      return { type: 'MOVE', dir: d, fast: false };
+    }
+    if (this.computeBFS(true)) {
+      const d = this.pathBuf[this.pathIdx];
+      const nx = this.curX + DX[d], ny = this.curY + DY[d];
+      const fast = isDiagDir(d) || (!!this.grid[ny][nx].visited && this.grid[ny][nx].type !== 'BRIDGE');
+      return { type: 'MOVE', dir: d, fast };
+    }
+    return { type: 'EXHAUSTED', dir: baseDir, fast: false };
+  }
+
+  getRemainingBFSWorldCoords(fieldStartX, fieldStartY) {
+    const pts = [];
+    let x = this.curX, y = this.curY;
+    pts.push([x - this.START_X + fieldStartX, y - this.START_Y + fieldStartY]);
+    for (let i = this.pathIdx; i < this.pathBuf.length; i++) {
+      const d = this.pathBuf[i];
+      x += DX[d]; y += DY[d];
+      pts.push([x - this.START_X + fieldStartX, y - this.START_Y + fieldStartY]);
+    }
+    return pts;
+  }
+}
+
+// ============================================================================
+//  OPTIMAL TSP + 45° ZIGZAG EXPRESSWAY SOLVER (หาเส้นทางเร็วที่สุดทั้งสนาม!)
+// ============================================================================
+function fieldCanDiag(f, x, y, d) {
+  const [d1, d2] = DIAG_COMPONENTS[d];
+  const bx = x + DX[d1], by = y + DY[d1];
+  const cx = x + DX[d2], cy = y + DY[d2];
+  const dx = x + DX[d],  dy = y + DY[d];
+  if (bx < 0 || bx >= f.W || by < 0 || by >= f.H) return false;
+  if (cx < 0 || cx >= f.W || cy < 0 || cy >= f.H) return false;
+  if (dx < 0 || dx >= f.W || dy < 0 || dy >= f.H) return false;
+  const bad = (t) => t.kind === TILE_HOLE || t.kind === TILE_BUMP || isBridgeTile(t);
+  if (bad(f.tiles[y][x]) || bad(f.tiles[by][bx]) ||
+      bad(f.tiles[cy][cx]) || bad(f.tiles[dy][dx])) return false;
+  // ทั้ง 4 ขอบภายในบล็อก 2×2 ต้องเปิดโล่งทั้งหมด (ไม่มีเส้นดำ -> ปลอดภัย 100%)
+  return !(f.walls[y][x] & (1 << d1)) &&
+         !(f.walls[y][x] & (1 << d2)) &&
+         !(f.walls[by][bx] & (1 << d2)) &&
+         !(f.walls[cy][cx] & (1 << d1));
+}
+
+function fieldDijkstra8(f, sx, sy, tx, ty) {
+  const dist = Array.from({ length: f.H }, () => Array(f.W).fill(Infinity));
+  const settled = Array.from({ length: f.H }, () => Array(f.W).fill(false));
+  const parent = new Map();
+  dist[sy][sx] = 0;
+
+  while (true) {
+    let best = Infinity, bx = -1, by = -1;
+    for (let y = 0; y < f.H; y++) {
+      for (let x = 0; x < f.W; x++) {
+        if (!settled[y][x] && dist[y][x] < best) { best = dist[y][x]; bx = x; by = y; }
+      }
+    }
+    if (bx < 0) break;
+    settled[by][bx] = true;
+    if (bx === tx && by === ty) break;
+
+    for (let d = 0; d < 4; d++) {
+      if (f.walls[by][bx] & (1 << d)) continue;
+      if (checkBridgeTransition(f, bx, by, d) !== 'OK') continue;
+      const nx = bx + DX[d], ny = by + DY[d];
+      if (nx < 0 || nx >= f.W || ny < 0 || ny >= f.H || settled[ny][nx]) continue;
+      const nt = f.tiles[ny][nx];
+      if (nt.kind === TILE_HOLE) continue;
+      // น้ำหนักเวลาจริง: ปกติ 1.0, สะพาน 1.35, ลูกระนาด 1.75 (เลี่ยงลูกระนาดหากมีทางลัดเร็วกว่า!)
+      const stepCost = nt.kind === TILE_BUMP ? 1.75 : (isBridgeTile(nt) ? 1.35 : 1.0);
+      const nd = best + stepCost;
+      if (nd < dist[ny][nx]) { dist[ny][nx] = nd; parent.set(`${nx},${ny}`, [bx, by, d]); }
+    }
+    for (let d = 4; d < 8; d++) {
+      if (!fieldCanDiag(f, bx, by, d)) continue;
+      const nx = bx + DX[d], ny = by + DY[d];
+      if (settled[ny][nx]) continue;
+      // ทางเฉียง 45° ลัดข้าม 2×2: น้ำหนัก 1.38 (เร็วกว่าวิ่งฉาก 2 ช่อง + เลี้ยว 90° เกือบ 2 เท่า!)
+      const nd = best + 1.38;
+      if (nd < dist[ny][nx]) { dist[ny][nx] = nd; parent.set(`${nx},${ny}`, [bx, by, d]); }
+    }
+  }
+
+  if (!isFinite(dist[ty][tx])) return null;
+  const cells = [];
+  let cx = tx, cy = ty;
+  while (!(cx === sx && cy === sy)) {
+    cells.push([cx, cy]);
+    const [px, py] = parent.get(`${cx},${cy}`);
+    cx = px; cy = py;
+  }
+  cells.push([sx, sy]);
+  cells.reverse();
+  return { cost: dist[ty][tx], cells };
+}
+
+// แปลงมุมหักฉาก 90° (L-Corner / ขั้นบันได) ให้กลายเป็นมุมตัดซิกแซก 45° แบบต่อเนื่อง (ปลอดภัยห่างเส้นดำ > 44 มม.)
+function buildZigzagWaypointsForLeg(f, cells, allowAnyFlatCorner = false) {
+  if (cells.length <= 1) return cells.map(([x, y]) => ({ x, y }));
+  const pts = [{ x: cells[0][0], y: cells[0][1] }];
+  const BEVEL = 0.29; // ตัดมุม 87 มม. ก่อน-หลังจุดเลี้ยว -> ระยะห่างขอบเส้นดำ > 44.5 มม.
+
+  for (let i = 1; i < cells.length - 1; i++) {
+    const [px, py] = cells[i - 1];
+    const [mx, my] = cells[i];
+    const [nx, ny] = cells[i + 1];
+    const v1x = mx - px, v1y = my - py;
+    const v2x = nx - mx, v2y = ny - my;
+    const mt = f.tiles[my][mx];
+
+    // ตัดมุมซิกแซก 45° เฉพาะมุมหักฉาก 90° บนพื้นราบ (ขากลับ START ตัดมุมผ่านช่อง CP/โซนสีที่เก็บเสร็จแล้วได้ด้วย!)
+    const isOrtho1 = (Math.abs(v1x) + Math.abs(v1y)) === 1;
+    const isOrtho2 = (Math.abs(v2x) + Math.abs(v2y)) === 1;
+    const isRightAngle = isOrtho1 && isOrtho2 && (v1x * v2x + v1y * v2y === 0);
+    const safeCornerTile = !isBridgeTile(mt) && mt.kind !== TILE_BUMP && mt.kind !== TILE_HOLE &&
+                           (allowAnyFlatCorner ? true : (mt.kind === TILE_NORMAL));
+
+    if (isRightAngle && safeCornerTile) {
+      pts.push({ x: mx - v1x * BEVEL, y: my - v1y * BEVEL });
+      pts.push({ x: mx + v2x * BEVEL, y: my + v2y * BEVEL });
+    } else {
+      pts.push({ x: mx, y: my });
+    }
+  }
+  const last = cells[cells.length - 1];
+  pts.push({ x: last[0], y: last[1] });
+  return pts;
+}
+
+function computeOptimalZigzagTour(f, returnToStart) {
+  const startNode = { kind: 'START', x: f.startX, y: f.startY };
+  const targets = [];
+  for (let y = 0; y < f.H; y++) {
+    for (let x = 0; x < f.W; x++) {
+      const t = f.tiles[y][x];
+      if (t.kind === TILE_CP) targets.push({ kind: 'CP', x, y });
+      else if (t.kind === TILE_DROP) targets.push({ kind: 'DROP', x, y, color: t.dropColor, dropWall: t.dropWall });
+    }
+  }
+  if (targets.length === 0) return null;
+
+  const nodes = [startNode, ...targets];
+  const N = nodes.length;
+  const pairPath = Array.from({ length: N }, () => Array(N).fill(null));
+  for (let i = 0; i < N; i++) {
+    for (let j = 0; j < N; j++) {
+      if (i === j) continue;
+      pairPath[i][j] = fieldDijkstra8(f, nodes[i].x, nodes[i].y, nodes[j].x, nodes[j].y);
+    }
+  }
+
+  // Exact TSP over all permutations of 1..N-1 (max 6! = 720 -> < 2 ms!)
+  const idxs = [];
+  for (let i = 1; i < N; i++) idxs.push(i);
+  let bestCost = Infinity;
+  let bestOrder = null;
+
+  function permute(arr, l) {
+    if (l === arr.length) {
+      let c = 0, prev = 0;
+      for (let i = 0; i < arr.length; i++) {
+        const leg = pairPath[prev][arr[i]];
+        if (!leg) return;
+        c += leg.cost;
+        if (c >= bestCost) return;
+        prev = arr[i];
+      }
+      if (returnToStart) {
+        const back = pairPath[prev][0];
+        if (!back) return;
+        c += back.cost;
+      }
+      if (c < bestCost) {
+        bestCost = c;
+        bestOrder = arr.slice();
+      }
+      return;
+    }
+    for (let i = l; i < arr.length; i++) {
+      [arr[l], arr[i]] = [arr[i], arr[l]];
+      permute(arr, l + 1);
+      [arr[l], arr[i]] = [arr[i], arr[l]];
+    }
+  }
+  permute(idxs, 0);
+  if (!bestOrder) return null;
+
+  const fullSeq = [0, ...bestOrder];
+  if (returnToStart) fullSeq.push(0);
+
+  // สร้างลำดับเหตุการณ์ + เส้นทางซิกแซกต่อเนื่องทั้งหมดสำหรับวาดบนหน้าจอและขับเคลื่อนหุ่น
+  const actions = [];
+  const polyline = [{ x: startNode.x, y: startNode.y }];
+  let zigzagDistTiles = 0;
+  let orthoEquivTiles = 0;
+  let diagCount = 0;
+  let bevelCount = 0;
+  const visitedCPKeys = new Set();
+
+  for (let k = 0; k < fullSeq.length - 1; k++) {
+    const u = fullSeq[k], v = fullSeq[k + 1];
+    const leg = pairPath[u][v];
+    // นับระยะเทียบเท่าแบบฉาก 90° และจำนวนเส้นเฉียง 45°
+    for (let i = 0; i < leg.cells.length - 1; i++) {
+      const dx = Math.abs(leg.cells[i + 1][0] - leg.cells[i][0]);
+      const dy = Math.abs(leg.cells[i + 1][1] - leg.cells[i][1]);
+      orthoEquivTiles += (dx + dy);
+      if (dx === 1 && dy === 1) diagCount++;
+    }
+
+    const isReturnLeg = returnToStart && (k === fullSeq.length - 2);
+    const wps = buildZigzagWaypointsForLeg(f, leg.cells, isReturnLeg);
+    if (wps.length > leg.cells.length) bevelCount += (wps.length - leg.cells.length);
+
+    for (let i = 0; i < wps.length - 1; i++) {
+      const p0 = wps[i], p1 = wps[i + 1];
+      const segLen = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+      if (segLen < 1e-4) continue;
+      zigzagDistTiles += segLen;
+      polyline.push(p1);
+      actions.push({ kind: 'ZIGZAG_SEG', x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, len: segLen });
+    }
+
+    const dest = nodes[v];
+    if (dest.kind === 'CP') {
+      const key = `${dest.x},${dest.y}`;
+      if (!visitedCPKeys.has(key)) {
+        visitedCPKeys.add(key);
+        actions.push({ kind: 'MARK_CP', x: dest.x, y: dest.y });
+      }
+    } else if (dest.kind === 'DROP') {
+      actions.push({ kind: 'DROP_AT', x: dest.x, y: dest.y, color: dest.color, dropWall: dest.dropWall });
+    }
+  }
+  actions.push({ kind: 'RAISE_FLAG_OPT' });
+
+  const savedPct = orthoEquivTiles > 0 ? Math.max(0, ((orthoEquivTiles - zigzagDistTiles) / orthoEquivTiles) * 100) : 0;
+  return {
+    actions,
+    polyline,
+    orderNodes: bestOrder.map(i => nodes[i]),
+    zigzagDistMm: zigzagDistTiles * 300,
+    orthoDistMm: orthoEquivTiles * 300,
+    savedPct,
+    diagCount,
+    bevelCount
+  };
+}
+
+// ============================================================================
+//  SIMULATION STATE & CONTINUOUS ROBOT ANIMATION ENGINE
+// ============================================================================
+const planner = new RescuePlannerJS();
+
+const sim = {
+  running: false,
+  stepOnce: false,
+  speedMult: 1.5,
+  viewMode: '3d', // '3d' | '2d'
+  editMode: false,
+  editTool: 'move',
+  dragState: null, // { sx, sy, gx, gy, tileCopy }
+  showFog: false,
+  showPath: true,
+
+  // Continuous Robot Model State (in field tile units: 1.0 = 300mm)
+  rx: 0, ry: 0, rz: 0,
+  yawDeg: 0,
+  pitchDeg: 0,
+  wheelPhase: 0,
+  flagProgress: 0,        // 0 = folded down, 1 = raised up
+  servoOpenColor: -1,     // 0..3 when gate open
+  ammo: [3, 3, 3, 3],     // cubes remaining per color bay (R,G,B,Y)
+  fallingCube: null,      // { x, y, z, color }
+
+  // Live Sensor Readouts
+  irBlack: [false, false, false, false, false, false],
+  irCliff: [false, false, false, false, false, false],
+  irAdc:   [3450, 3450, 3450, 3450, 3450, 3450],
+  irMaxDeltaPct: 0,
+  cliffSaves: 0,
+  colorLabel: 'RED',
+  colorHex: '#dc2626',
+
+  // Counters & Clock
+  matchSec: 0,
+  retryCount: 0,
+  steps: 0,
+  fastSteps: 0,
+  holeAvoids: 0,
+  trail: [],
+  popups: [],             // floating +15 / AVOIDED text
+
+  // Current micro-action state machine
+  act: null,
+  loggedReturnStart: false,
+  mode: 'explore',    // 'explore' | 'zigzag_opt'
+  optTour: null,      // computed optimal TSP + 45° Zigzag tour
+  optIdx: 0,
+  returnZigzagPoly: null,   // เส้นซิกแซกขากลับ START หลังทำภารกิจครบในโหมดสำรวจ
+  returnZigzagQueue: null,
+  returnZigzagIdx: 0,
+  visitedWorldSet: new Set()
+};
+
+function addLog(msg, tone = 'info') {
+  const box = document.getElementById('logBox');
+  const row = document.createElement('div');
+  const t = formatTime(sim.matchSec);
+  const colors = {
+    info: 'text-[var(--muted-foreground)]',
+    good: 'text-emerald-500 font-semibold',
+    warn: 'text-amber-500 font-semibold',
+    danger: 'text-rose-500 font-semibold',
+    win: 'text-emerald-400 font-bold'
+  };
+  row.className = colors[tone] || colors.info;
+  row.textContent = `[${t}] ${msg}`;
+  box.appendChild(row);
+  box.scrollTop = box.scrollHeight;
+  while (box.children.length > 90) box.removeChild(box.firstChild);
+}
+
+function addPopup(wx, wy, text, color) {
+  sim.popups.push({ wx, wy, wz: 0.25, text, color, life: 1.4 });
+}
+
+function formatTime(sec) {
+  const s = Math.floor(sec);
+  const mm = String(Math.floor(s / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
+function resetRobotFresh(keepLog = false) {
+  sim.running = false;
+  sim.stepOnce = false;
+  planner.initFresh();
+  field.droppedOnField = [];
+  sim.rx = field.startX;
+  sim.ry = field.startY;
+  sim.rz = tileElevationZ(field.tiles[field.startY][field.startX]);
+  sim.visitedWorldSet = new Set([`${field.startX},${field.startY}`]);
+  sim.yawDeg = 0;
+  sim.pitchDeg = 0;
+  sim.flagProgress = 0;
+  sim.servoOpenColor = -1;
+  sim.ammo = [3, 3, 3, 3];
+  sim.fallingCube = null;
+  sim.irBlack = [false, false, false, false, false, false];
+  sim.irCliff = [false, false, false, false, false, false];
+  sim.irAdc   = [3450, 3450, 3450, 3450, 3450, 3450];
+  sim.irMaxDeltaPct = 0;
+  sim.cliffSaves = 0;
+  sim.matchSec = 0;
+  sim.retryCount = 0;
+  sim.steps = 0;
+  sim.fastSteps = 0;
+  sim.holeAvoids = 0;
+  sim.trail = [[field.startX, field.startY]];
+  sim.popups = [];
+  sim.act = null;
+  sim.loggedReturnStart = false;
+  sim.mode = 'explore';
+  sim.optTour = null;
+  sim.optIdx = 0;
+  sim.returnZigzagPoly = null;
+  sim.returnZigzagQueue = null;
+  sim.returnZigzagIdx = 0;
+  document.getElementById('victoryOverlay').classList.add('hidden');
+  document.getElementById('btnPlayPause').textContent = '▶ สำรวจสนามสุ่ม';
+  setBanner('พร้อมเริ่ม — กด "สำรวจสนามสุ่ม" หรือ "⚡ ทางเร็วที่สุด (ซิกแซก 45°)"');
+  if (!keepLog) {
+    document.getElementById('logBox').innerHTML = '';
+    addLog('ระบบ POP-32 พร้อมทำงาน — โหลดแผนที่ใหม่และ Zero IMU แล้ว', 'info');
+  }
+  updateTelemetryUI();
+}
+
+function triggerRetryResume() {
+  if (planner.flagRaised) return;
+  sim.retryCount++;
+  planner.resetPoseForRetry();
+  sim.loggedReturnStart = false;
+  sim.returnZigzagPoly = null;
+  sim.returnZigzagQueue = null;
+  sim.returnZigzagIdx = 0;
+  sim.rx = field.startX;
+  sim.ry = field.startY;
+  sim.rz = tileElevationZ(field.tiles[field.startY][field.startX]);
+  sim.visitedWorldSet = new Set([`${field.startX},${field.startY}`]);
+  sim.yawDeg = 0;
+  sim.pitchDeg = 0;
+  sim.servoOpenColor = -1;
+  sim.fallingCube = null;
+  sim.act = null;
+  sim.trail.push([field.startX, field.startY]);
+  addPopup(field.startX, field.startY, 'RETRY RESUME!', '#f59e0b');
+  addLog(`🔁 RETRY #${sim.retryCount}: กลับจุด START (เก็บคะแนนเดิม ${planner.getScore()} และแผนที่ไว้ครบ!)`, 'warn');
+  setBanner(`RETRY #${sim.retryCount}: กำลังวิ่งต่อตามแผนที่ BFS เดิม (คะแนนเดิมไม่ถูกล้าง)`);
+  updateTelemetryUI();
+}
+
+function setBanner(txt) {
+  document.getElementById('statusBanner').textContent = txt;
+}
+
+function sampleBridgeOrBump(rx, ry, dx, dy) {
+  const gx = Math.max(0, Math.min(field.W - 1, Math.round(rx)));
+  const gy = Math.max(0, Math.min(field.H - 1, Math.round(ry)));
+  const tile = field.tiles[gy][gx];
+  if (isBridgeRamp(tile)) {
+    const upDir = getRampUpDir(tile);
+    let u = 0;
+    if (upDir === DIR_E)      u = Math.max(0, Math.min(1, rx - (gx - 0.5)));
+    else if (upDir === DIR_W) u = Math.max(0, Math.min(1, (gx + 0.5) - rx));
+    else if (upDir === DIR_N) u = Math.max(0, Math.min(1, ry - (gy - 0.5)));
+    else                      u = Math.max(0, Math.min(1, (gy + 0.5) - ry));
+    const dot = dx * DX[upDir] + dy * DY[upDir];
+    return { rz: u * 0.24, pitchDeg: dot >= 0 ? 9.5 : -9.5, isBump: false };
+  }
+  if (tile.bridgePart === 1) {
+    if (tile.kind === TILE_BUMP) {
+      const wave = Math.sin((rx + ry) * Math.PI * 14);
+      return { rz: 0.24 + Math.abs(wave) * 0.025, pitchDeg: wave * 3.0, isBump: true };
+    }
+    return { rz: 0.24, pitchDeg: 0, isBump: false };
+  }
+  if (tile.kind === TILE_BUMP) {
+    const wave = Math.sin((rx + ry) * Math.PI * 14);
+    return { rz: Math.abs(wave) * 0.025, pitchDeg: wave * 3.0, isBump: true };
+  }
+  return { rz: 0, pitchDeg: 0, isBump: false };
+}
+
+function scheduleNextOptAction() {
+  if (!sim.optTour || sim.optIdx >= sim.optTour.actions.length) return;
+  const item = sim.optTour.actions[sim.optIdx];
+
+  if (item.kind === 'MARK_CP') {
+    sim.optIdx++;
+    const px = item.x - field.startX + planner.START_X;
+    const py = item.y - field.startY + planner.START_Y;
+    if (planner.recordCheckpoint(px, py)) {
+      addPopup(item.x, item.y, 'CHECK POINT +15', '#eab308');
+      addLog(`🟡 ซิกแซกผ่าน Check Point #${planner.cpCoords.length} ที่ (${item.x},${item.y}) (+15)`, 'good');
+    }
+    scheduleNextOptAction();
+    return;
+  }
+
+  if (item.kind === 'DROP_AT') {
+    const dropDir = (item.dropWall >= 0 && item.dropWall <= 3) ? item.dropWall : DIR_N;
+    const errD = wrapDeg(DIR_DEG[dropDir] - sim.yawDeg);
+    sim.optIdx++;
+    if (Math.abs(errD) > 2.5) {
+      sim.act = {
+        kind: 'TURN', t: 0, dur: Math.abs(errD) > 130 ? 0.44 : 0.26,
+        fromYaw: sim.yawDeg, deltaYaw: errD, targetDir: dropDir,
+        thenDropColor: item.color
+      };
+    } else {
+      sim.act = { kind: 'DROP_CUBE', t: 0, dur: 0.78, sx: item.x, sy: item.y, dir: dropDir, color: item.color };
+    }
+    setBanner(`⚡📦 ถึงโซนปล่อยสี${DROP_COLORS[item.color].thai} — ปล่อยถุงยังชีพ!`);
+    return;
+  }
+
+  if (item.kind === 'RAISE_FLAG_OPT') {
+    sim.optIdx++;
+    sim.act = { kind: 'RAISE_FLAG', t: 0, dur: 0.9 };
+    const atStartMsg = (Math.round(sim.rx) === field.startX && Math.round(sim.ry) === field.startY)
+      ? 'กลับถึง START แล้ว — ' : '';
+    setBanner(`🚩⚡ ${atStartMsg}ยกธงจบภารกิจด้วยเส้นทางซิกแซกเร็วที่สุด!`);
+    addLog(`🚩⚡ ภารกิจเส้นทางเร็วที่สุดสำเร็จ (+10 โบนัส = 100/100 คะแนน)!`, 'win');
+    return;
+  }
+
+  if (item.kind === 'ZIGZAG_SEG') {
+    const dx = item.x1 - item.x0, dy = item.y1 - item.y0;
+    const segYaw = wrapDeg(Math.atan2(dx, dy) * 180 / Math.PI);
+    const optYawErr = wrapDeg(segYaw - sim.yawDeg);
+    // ถ้าต้องหักเลี้ยว >75° (เช่น เลี้ยวขวา 90° บนยอดสะพานตัว L) ให้หมุนตัวนิ่งก่อนวิ่งต่อเพื่อไม่ให้ไถลตกสะพาน!
+    if (Math.abs(optYawErr) > 75) {
+      sim.act = {
+        kind: 'TURN', t: 0, dur: Math.abs(optYawErr) > 130 ? 0.42 : 0.28,
+        fromYaw: sim.yawDeg, deltaYaw: optYawErr,
+        targetDir: planner.curDir, targetYawOverride: segYaw
+      };
+      setBanner(`⚡ หมุนเลี้ยวบนสะพาน/จุดเปลี่ยนทิศ → ${segYaw.toFixed(0)}°`);
+      return;
+    }
+    sim.optIdx++;
+    const gxMid = Math.max(0, Math.min(field.W - 1, Math.round((item.x0 + item.x1) * 0.5)));
+    const gyMid = Math.max(0, Math.min(field.H - 1, Math.round((item.y0 + item.y1) * 0.5)));
+    const midTile = field.tiles[gyMid][gxMid];
+    // ความเร็วสูงต่อเนื่องบนทางตรงและซิกแซก 45° (ชะลอเฉพาะบนลูกระนาด/สะพาน)
+    const tilesPerSec = midTile.kind === TILE_BUMP ? 1.05 : (isBridgeTile(midTile) ? 1.55 : 2.35);
+    const dur = Math.max(0.08, item.len / tilesPerSec);
+    sim.act = {
+      kind: 'ZIGZAG_SEG',
+      t: 0, dur,
+      x0: item.x0, y0: item.y0, x1: item.x1, y1: item.y1,
+      fromYaw: sim.yawDeg, targetYaw: segYaw
+    };
+    const isDiagSeg = Math.abs(dx) > 0.05 && Math.abs(dy) > 0.05;
+    setBanner(isDiagSeg
+      ? `⚡↗ วิ่งตัดเฉียงซิกแซก 45° (${segYaw.toFixed(0)}°) ความเร็วสูง!`
+      : `⚡ วิ่งตามเส้นทาง TSP เร็วที่สุด → (${item.x1.toFixed(1)}, ${item.y1.toFixed(1)})`);
+  }
+}
+
+// Plan & queue next animated micro-action
+function scheduleNextAction() {
+  if (sim.mode === 'zigzag_opt') {
+    scheduleNextOptAction();
+    return;
+  }
+
+  // หากกำลังวิ่งซิกแซกความเร็วสูงกลับจุดเริ่มต้น (START) ให้ไหลต่อเนื่องทุกเซกเมนต์โดยไม่หยุดหมุน 90°!
+  if (sim.returnZigzagQueue) {
+    if (sim.returnZigzagIdx < sim.returnZigzagQueue.length) {
+      const seg = sim.returnZigzagQueue[sim.returnZigzagIdx];
+      const dx = seg.x1 - seg.x0, dy = seg.y1 - seg.y0;
+      const segYaw = wrapDeg(Math.atan2(dx, dy) * 180 / Math.PI);
+      const initYawErr = wrapDeg(segYaw - sim.yawDeg);
+      // ถ้าหุ่นเพิ่งจอดหันหน้าเข้าผนัง (>75°) ให้หมุนหัวเข้าหาแนวออกตัวก่อน แล้วค่อยซัดซิกแซกต่อเนื่องยาวถึง START!
+      if (Math.abs(initYawErr) > 75) {
+        sim.act = {
+          kind: 'TURN',
+          t: 0,
+          dur: Math.abs(initYawErr) > 130 ? 0.42 : 0.28,
+          fromYaw: sim.yawDeg,
+          deltaYaw: initYawErr,
+          targetDir: planner.curDir,
+          targetYawOverride: segYaw
+        };
+        setBanner(`🏠⚡ หมุนตัวออกจุดสุดท้าย → เตรียมวิ่งซิกแซก 45° กลับ START!`);
+        return;
+      }
+      sim.returnZigzagIdx++;
+      const gxMid = Math.max(0, Math.min(field.W - 1, Math.round((seg.x0 + seg.x1) * 0.5)));
+      const gyMid = Math.max(0, Math.min(field.H - 1, Math.round((seg.y0 + seg.y1) * 0.5)));
+      const midTile = field.tiles[gyMid][gxMid];
+      const tilesPerSec = midTile.kind === TILE_BUMP ? 1.05 : (isBridgeTile(midTile) ? 1.55 : 2.35);
+      const dur = Math.max(0.08, seg.len / tilesPerSec);
+      sim.act = {
+        kind: 'ZIGZAG_SEG',
+        t: 0, dur,
+        x0: seg.x0, y0: seg.y0, x1: seg.x1, y1: seg.y1,
+        fromYaw: sim.yawDeg, targetYaw: segYaw
+      };
+      const isDiagSeg = Math.abs(dx) > 0.05 && Math.abs(dy) > 0.05;
+      setBanner(isDiagSeg
+        ? `🏠⚡ วิ่งซิกแซก 45° กลับจุดเริ่มต้น (START)!`
+        : `🏠⚡ วิ่งทางตรงความเร็วสูงกลับจุดเริ่มต้น (START)...`);
+      return;
+    } else {
+      // กลับมาถึงจุด START เรียบร้อยแล้ว! ซิงก์พิกัดให้ planner ยกธงทันที
+      sim.returnZigzagQueue = null;
+      planner.curX = planner.START_X;
+      planner.curY = planner.START_Y;
+      planner.pathBuf = [];
+      planner.pathIdx = 0;
+      planner.returningToStart = false;
+    }
+  }
+
+  const decision = planner.planNext();
+
+  if (decision.returningHome && !sim.loggedReturnStart) {
+    sim.loggedReturnStart = true;
+    // แปลงเส้นทางกลับ START ทั้งหมดจากแผนที่ที่สำรวจแล้วให้เป็น "เส้นซิกแซก 45° ต่อเนื่อง" ทันที!
+    const rawCells = planner.getRemainingBFSWorldCoords(field.startX, field.startY);
+    if (rawCells.length > 1) {
+      const wps = buildZigzagWaypointsForLeg(field, rawCells, true);
+      const segs = [];
+      let cuts = 0;
+      for (let i = 0; i < wps.length - 1; i++) {
+        const p0 = wps[i], p1 = wps[i + 1];
+        const len = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+        if (len < 1e-4) continue;
+        if (Math.abs(p1.x - p0.x) > 0.05 && Math.abs(p1.y - p0.y) > 0.05) cuts++;
+        segs.push({ x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, len });
+      }
+      sim.returnZigzagPoly = wps;
+      sim.returnZigzagQueue = segs;
+      sim.returnZigzagIdx = 0;
+      addPopup(sim.rx, sim.ry, 'ครบแล้ว! ซิกแซกกลับ START', '#10b981');
+      addLog(`🏠⚡ เก็บครบ 2 Check Point + 4 สีแล้ว! วิ่งซิกแซก 45° กลับจุด START (${cuts} ช่วงเฉียง/ตัดมุมต่อเนื่อง)`, 'good');
+      scheduleNextAction();
+      return;
+    }
+  }
+
+  if (decision.type === 'RAISE_FLAG') {
+    sim.act = { kind: 'RAISE_FLAG', t: 0, dur: 1.0 };
+    const atStartMsg = planner.isAtStart() ? 'กลับมาถึงจุดเริ่มต้น (START) แล้ว — ' : '';
+    setBanner(`🚩 ${atStartMsg}กำลังยกธงจบภารกิจ!`);
+    addLog(`🚩 ${atStartMsg}ยกธงหยุดเวลา (+10 โบนัส = 100/100 คะแนน)`, 'win');
+    return;
+  }
+  if (decision.type === 'EXHAUSTED') {
+    sim.running = false;
+    document.getElementById('btnPlayPause').textContent = '▶ สำรวจสนามสุ่ม';
+    setBanner('สำรวจครบทุกช่องที่เข้าถึงได้แล้ว (ตรวจสอบว่าสนามไม่ได้ปิดตาย)');
+    addLog('สำรวจครบทุกช่องที่เชื่อมต่อแล้ว', 'warn');
+    return;
+  }
+
+  // First turn if heading != decision.dir
+  const targetYaw = DIR_DEG[decision.dir];
+  const yawErr = wrapDeg(targetYaw - sim.yawDeg);
+  if (Math.abs(yawErr) > 2.0) {
+    const dur = Math.abs(yawErr) > 130 ? 0.54 : (Math.abs(yawErr) <= 50 ? 0.22 : 0.34);
+    sim.act = {
+      kind: 'TURN',
+      t: 0, dur,
+      fromYaw: sim.yawDeg,
+      deltaYaw: yawErr,
+      targetDir: decision.dir
+    };
+    setBanner(`หมุนด้วย IMU PID → ทิศ ${DIR_NAME[decision.dir]} (${targetYaw}°)`);
+    return;
+  }
+
+  // Already facing decision.dir -> inspect real field ahead!
+  const wx = Math.round(sim.rx);
+  const wy = Math.round(sim.ry);
+  const d = decision.dir;
+
+  // Case 0: 45° Diagonal / Zigzag shortcut across verified 2x2 open white block!
+  if (isDiagDir(d)) {
+    const nx = wx + DX[d], ny = wy + DY[d];
+    sim.act = {
+      kind: 'MOVE_CELL',
+      t: 0, dur: 0.56,
+      sx: wx, sy: wy, ex: nx, ey: ny,
+      dir: d, fast: true, isBump: false, isDiag: true
+    };
+    setBanner(`⚡↗ ลัดเฉียงซิกแซก 45° (${DIR_NAME[d]}) → (${nx},${ny}) (424 มม. แทน 600 มม.!)`);
+    return;
+  }
+  const hasWall = (field.walls[wy][wx] & (1 << d)) !== 0;
+  const nx = wx + DX[d], ny = wy + DY[d];
+  const outOfField = (nx < 0 || nx >= field.W || ny < 0 || ny >= field.H);
+
+  // Case 1: Black Border Wall ahead -> Probe forward ~60mm, square (<0.9s), reverse back
+  if (hasWall || outOfField) {
+    const curTile = field.tiles[wy][wx];
+    const hitsDropBand = (curTile.kind === TILE_DROP && curTile.dropWall === d && planner.needsDrop(curTile.dropColor));
+    sim.act = {
+      kind: 'PROBE_WALL',
+      t: 0, dur: 0.62,
+      sx: wx, sy: wy, dir: d,
+      dropColor: hitsDropBand ? curTile.dropColor : -1
+    };
+    setBanner(`โพรบขอบเส้นดำทิศ ${DIR_NAME[d]} → ปรับตรง (<0.9วิ) + รีเซ็ต Gyro Drift`);
+    return;
+  }
+
+  // Case 1.5: กฎฟิสิกส์สะพาน 5 ซม. — ห้ามขึ้นสะพานแนวข้าง และถ้าวิ่งหลุดขอบเหวสะพาน = ตกสะพานต้อง RETRY!
+  const brCheck = checkBridgeTransition(field, wx, wy, d);
+  if (brCheck === 'BLOCKED_SIDE') {
+    sim.act = {
+      kind: 'PROBE_WALL',
+      t: 0, dur: 0.58,
+      sx: wx, sy: wy, dir: d,
+      dropColor: -1,
+      isBridgeSideBlock: true
+    };
+    setBanner(`🧱 ชนด้านข้างสะพาน 5 ซม. ทิศ ${DIR_NAME[d]} — ขึ้นสะพานแนวข้างไม่ได้! ถอยและบันทึกผนัง`);
+    return;
+  }
+  if (brCheck === 'FALL_OFF') {
+    sim.act = {
+      kind: 'AVOID_CLIFF',
+      t: 0, dur: 0.88,
+      sx: wx, sy: wy, ex: nx, ey: ny,
+      z0: tileElevationZ(field.tiles[wy][wx]),
+      dir: d,
+      fromRampDrop: false
+    };
+    setBanner(`🛡️ IR จับขอบเหวสะพานทิศ ${DIR_NAME[d]}! ค่าสะท้อนลดฮวบ (ΔIR>95%) → เบรกและถอยทัน ไม่ตกสะพาน!`);
+    return;
+  }
+
+  const nextTile = field.tiles[ny][nx];
+
+  // Case 2: Black Hole in next cell -> Stop at ~115mm (<15% entry!), reverse immediately
+  if (nextTile.kind === TILE_HOLE) {
+    sim.act = {
+      kind: 'AVOID_HOLE',
+      t: 0, dur: 0.72,
+      sx: wx, sy: wy, dir: d
+    };
+    setBanner(`⚠️ ตรวจพบหลุมดำด้านหน้า! หยุดและถอยทันที (ตัวหุ่นเข้า < 15%)`);
+    return;
+  }
+
+  // Case 3: Sloped Bridge Ramp ahead (part 0 ขึ้น หรือ part 2 ลง) -> วิ่งข้ามทางลาดไปจอดราบที่ยอดสะพาน/พื้นล่าง!
+  if (isBridgeRamp(nextTile)) {
+    let moved = 1;
+    let tx = nx, ty = ny;
+    let rampEndsInFall = false;
+    let rampEndsInWall = false;
+    while (tx >= 0 && tx < field.W && ty >= 0 && ty < field.H && isBridgeRamp(field.tiles[ty][tx])) {
+      const stepWall = (field.walls[ty][tx] & (1 << d)) !== 0;
+      const stepBr = checkBridgeTransition(field, tx, ty, d);
+      const nxtX = tx + DX[d], nxtY = ty + DY[d];
+      if (stepWall || nxtX < 0 || nxtX >= field.W || nxtY < 0 || nxtY >= field.H || stepBr === 'BLOCKED_SIDE') {
+        rampEndsInWall = true;
+        break;
+      }
+      if (stepBr === 'FALL_OFF') {
+        rampEndsInFall = true;
+        tx = nxtX; ty = nxtY;
+        break;
+      }
+      tx = nxtX; ty = nxtY; moved++;
+    }
+    if (rampEndsInWall) {
+      sim.act = {
+        kind: 'PROBE_WALL',
+        t: 0, dur: 0.62,
+        sx: wx, sy: wy, dir: d,
+        dropColor: -1,
+        isBridgeSideBlock: true
+      };
+      setBanner(`🧱 ปลายทางลาดสะพานปิดตัน — ถอยกลับและบันทึกเป็นผนัง`);
+      return;
+    }
+    if (rampEndsInFall) {
+      sim.act = {
+        kind: 'AVOID_CLIFF',
+        t: 0, dur: 1.15,
+        sx: wx, sy: wy, ex: tx, ey: ty,
+        z0: 0,
+        dir: d,
+        fromRampDrop: true
+      };
+      setBanner(`🛡️ IR จับขอบเหวปลายทางลาด (ΔIR>95%)! เบรกฉุกเฉินและถอยลงสะพานทัน ไม่ตก ไม่ต้อง Retry!`);
+      return;
+    }
+    const z0 = tileElevationZ(field.tiles[wy][wx]);
+    const z1 = tileElevationZ(field.tiles[ty][tx]);
+    sim.act = {
+      kind: 'CROSS_BRIDGE',
+      t: 0, dur: 1.35,
+      sx: wx, sy: wy, ex: tx, ey: ty,
+      z0, z1, dir: d, cellsMoved: moved
+    };
+    const climbing = z1 > z0;
+    setBanner(climbing
+      ? `🌉 ขึ้นทางลาดสะพาน (+9.5°) → ขึ้นสู่พื้นเรียบยอดสะพาน (${tx},${ty})`
+      : `🌉 ลงทางลาดสะพาน (-9.5°) → กลับสู่พื้นราบ (${tx},${ty})`);
+    addLog(climbing
+      ? `🌉 BRIDGE UP: ขึ้นทางลาด +9.5° สู่พื้นเรียบยอดสะพาน (${tx},${ty})`
+      : `🌉 BRIDGE DOWN: ลงทางลาด -9.5° สู่พื้นราบ (${tx},${ty})`, 'info');
+    return;
+  }
+
+  // Case 4: Normal open cell (or Speed Bumps / CP / Drop Zone)
+  const isBump = nextTile.kind === TILE_BUMP;
+  const dur = isBump ? 1.15 : (decision.fast ? 0.44 : 0.72);
+  sim.act = {
+    kind: 'MOVE_CELL',
+    t: 0, dur,
+    sx: wx, sy: wy, ex: nx, ey: ny,
+    dir: d, fast: decision.fast, isBump
+  };
+  if (decision.returningHome) {
+    setBanner(`🏠 วิ่งกลับจุดเริ่มต้น (START) → (${nx},${ny}) ด้วยเส้นทางสั้นสุด BFS`);
+  } else if (isBump) {
+    setBanner(`🪵 ข้ามลูกระนาด 7 อัน — เปิด Anti-Stall Boost + ล็อกทิศ Yaw PID`);
+  } else if (decision.fast) {
+    setBanner(`⚡ Fast BFS Transit → (${nx},${ny}) มุ่งหน้าหาจุดที่ยังไม่สำรวจ`);
+  } else {
+    setBanner(`สำรวจช่องใหม่ (${nx},${ny}) — สแกน TCS34725 + IR ตลอดทาง`);
+  }
+}
+
+function updateSimulation(dtReal) {
+  // Update floating popups
+  for (let i = sim.popups.length - 1; i >= 0; i--) {
+    sim.popups[i].life -= dtReal;
+    sim.popups[i].wz += dtReal * 0.25;
+    if (sim.popups[i].life <= 0) sim.popups.splice(i, 1);
+  }
+
+  if (!sim.running && !sim.stepOnce) return;
+
+  const dt = Math.min(dtReal, 0.05) * sim.speedMult;
+  if (!planner.flagRaised) {
+    sim.matchSec += dt;
+  }
+
+  if (!sim.act) {
+    scheduleNextAction();
+    if (!sim.act) return;
+  }
+
+  const a = sim.act;
+  a.t += dt;
+  const p = Math.min(1, a.t / a.dur);
+
+  // Reset IR & pitch defaults each tick
+  sim.irBlack = [false, false, false, false, false, false];
+  sim.irCliff = [false, false, false, false, false, false];
+  sim.irAdc   = [3450, 3450, 3450, 3450, 3450, 3450];
+  sim.irMaxDeltaPct = 0;
+  sim.pitchDeg = 0;
+
+  if (a.kind === 'ZIGZAG_SEG') {
+    sim.rx = a.x0 + (a.x1 - a.x0) * p;
+    sim.ry = a.y0 + (a.y1 - a.y0) * p;
+    const yawDiff = wrapDeg(a.targetYaw - a.fromYaw);
+    const turnBlend = Math.min(1, p * 4.0); // หันหัวเข้าหาแนวซิกแซกอย่างนุ่มนวลและต่อเนื่อง
+    sim.yawDeg = wrapDeg(a.fromYaw + yawDiff * turnBlend);
+    sim.wheelPhase += dt * 18;
+    const surf = sampleBridgeOrBump(sim.rx, sim.ry, a.x1 - a.x0, a.y1 - a.y0);
+    sim.rz = surf.rz;
+    sim.pitchDeg = surf.pitchDeg;
+    const curGx = Math.max(0, Math.min(field.W - 1, Math.round(sim.rx)));
+    const curGy = Math.max(0, Math.min(field.H - 1, Math.round(sim.ry)));
+    sim.visitedWorldSet.add(`${curGx},${curGy}`);
+
+    if (p >= 1) {
+      sim.rx = a.x1; sim.ry = a.y1; sim.yawDeg = a.targetYaw;
+      sim.steps++;
+      sim.fastSteps++;
+      sim.trail.push([a.x1, a.y1]);
+      sim.visitedWorldSet.add(`${Math.round(a.x1)},${Math.round(a.y1)}`);
+      sim.act = null;
+      if (sim.stepOnce) sim.stepOnce = false;
+    }
+  } else if (a.kind === 'TURN') {
+    const ease = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+    sim.yawDeg = wrapDeg(a.fromYaw + a.deltaYaw * ease);
+    sim.wheelPhase += dt * 10;
+    if (p >= 1) {
+      if (a.targetYawOverride !== undefined) {
+        sim.yawDeg = a.targetYawOverride;
+      } else {
+        sim.yawDeg = DIR_DEG[a.targetDir];
+        planner.setDir(a.targetDir);
+      }
+      if (a.thenDropColor !== undefined && a.thenDropColor >= 0 && planner.needsDrop(a.thenDropColor)) {
+        sim.act = {
+          kind: 'DROP_CUBE', t: 0, dur: 0.95,
+          sx: Math.round(sim.rx), sy: Math.round(sim.ry),
+          dir: a.targetDir, color: a.thenDropColor
+        };
+        setBanner(`📦 หันหน้าเข้าแถบสี${DROP_COLORS[a.thenDropColor].thai}! กำลังเปิดเซอร์โวปล่อยถุงยังชีพ`);
+      } else {
+        sim.act = null;
+        if (sim.stepOnce) sim.stepOnce = false;
+      }
+    }
+  } else if (a.kind === 'PROBE_WALL') {
+    // 0..0.38 forward to wall, 0.38..0.66 align on black line, 0.66..1.0 reverse to center
+    let off = 0;
+    if (p < 0.38) {
+      off = (p / 0.38) * 0.21;
+      sim.wheelPhase += dt * 8;
+      if (!a.isBridgeSideBlock && p > 0.24) {
+        const drop = (p - 0.24) / 0.14;
+        const v = Math.round(3450 - drop * 2730);
+        sim.irAdc[1] = v; sim.irAdc[2] = v;
+        if (v < 1800) { sim.irBlack[1] = true; sim.irBlack[2] = true; }
+      }
+    } else if (p < 0.66) {
+      off = 0.21;
+      if (!a.isBridgeSideBlock) {
+        sim.irBlack[1] = true;
+        sim.irBlack[2] = true;
+        sim.irAdc[1] = 720;
+        sim.irAdc[2] = 720;
+      }
+    } else {
+      off = (1 - (p - 0.66) / 0.34) * 0.21;
+      sim.wheelPhase -= dt * 8;
+    }
+    sim.rx = a.sx + DX[a.dir] * off;
+    sim.ry = a.sy + DY[a.dir] * off;
+    sim.rz = tileElevationZ(field.tiles[a.sy][a.sx]);
+
+    if (p >= 1) {
+      sim.rx = a.sx; sim.ry = a.sy;
+      planner.recordWall(a.dir);
+      if (a.isBridgeSideBlock) {
+        addPopup(a.sx + DX[a.dir] * 0.45, a.sy + DY[a.dir] * 0.45, 'ขึ้นด้านข้างไม่ได้!', '#f59e0b');
+        addLog(`🧱 ชนด้านข้างสะพาน 5 ซม. ที่ (${a.sx},${a.sy}) ทิศ ${DIR_NAME[a.dir]} — ขึ้นสะพานแนวข้างไม่ได้! บันทึกเป็นผนังแล้ว`, 'warn');
+      }
+      if (a.dropColor >= 0 && planner.needsDrop(a.dropColor)) {
+        // Queue immediate drop!
+        sim.act = { kind: 'DROP_CUBE', t: 0, dur: 0.95, sx: a.sx, sy: a.sy, dir: a.dir, color: a.dropColor };
+        setBanner(`📦 พบแถบสี${DROP_COLORS[a.dropColor].thai}! กำลังเปิดเซอร์โวปล่อยถุงยังชีพ`);
+      } else {
+        sim.act = null;
+        if (sim.stepOnce) sim.stepOnce = false;
+      }
+    }
+  } else if (a.kind === 'AVOID_CLIFF') {
+    // ระบบกันตกสะพานด้วยความเปลี่ยนแปลงเซนเซอร์ IR (ΔIR):
+    // แถบ IR หน้า (+80 มม. หน้าล้อ) ยื่นพ้นขอบสะพาน 5 ซม. -> ค่าสะท้อนตกฮวบ 3450 -> 55 (Δ98%)
+    // หุ่นเบรกทันที (ล้อยังอยู่บนสะพาน 100%) แล้วถอยกลับจุดปลอดภัยโดยไม่ต้อง Retry!
+    let cliffDepth = 0;
+    if (a.fromRampDrop) {
+      // ขึ้นทางลาดไปจน IR หน้ายื่นพ้นปลายยอดสะพานที่ขาด -> เบรกฉุกเฉินแล้วถอยลงทางลาดกลับกลางช่องเดิม
+      if (p < 0.42) {
+        const u = p / 0.42;
+        sim.rx = a.sx + DX[a.dir] * (u * 1.18);
+        sim.ry = a.sy + DY[a.dir] * (u * 1.18);
+        const surf = sampleBridgeOrBump(sim.rx, sim.ry, DX[a.dir], DY[a.dir]);
+        sim.rz = surf.rz;
+        sim.pitchDeg = surf.pitchDeg;
+        sim.wheelPhase += dt * 10;
+        if (u > 0.72) cliffDepth = (u - 0.72) / 0.28;
+      } else if (p < 0.56) {
+        sim.rx = a.sx + DX[a.dir] * 1.18;
+        sim.ry = a.sy + DY[a.dir] * 1.18;
+        sim.rz = 0.23;
+        sim.pitchDeg = 9.5;
+        cliffDepth = 1.0;
+      } else {
+        const u = 1 - (p - 0.56) / 0.44;
+        sim.rx = a.sx + DX[a.dir] * (u * 1.18);
+        sim.ry = a.sy + DY[a.dir] * (u * 1.18);
+        const surf = sampleBridgeOrBump(sim.rx, sim.ry, DX[a.dir], DY[a.dir]);
+        sim.rz = surf.rz;
+        sim.pitchDeg = u > 0.15 ? 9.5 : 0;
+        sim.wheelPhase -= dt * 11;
+        if (u > 0.85) cliffDepth = (u - 0.85) / 0.15;
+      }
+    } else {
+      // อยู่บนพื้นสะพานสูง 5 ซม.: เดินหน้าแค่ 0.24 ช่อง (แถบ IR หน้ายื่นพ้นขอบเหว ล้อยังอยู่บนสะพานเต็มตัว!)
+      if (p < 0.40) {
+        const u = p / 0.40;
+        const off = u * 0.24;
+        sim.rx = a.sx + DX[a.dir] * off;
+        sim.ry = a.sy + DY[a.dir] * off;
+        sim.rz = a.z0;
+        sim.wheelPhase += dt * 8;
+        if (u > 0.55) cliffDepth = (u - 0.55) / 0.45;
+      } else if (p < 0.58) {
+        sim.rx = a.sx + DX[a.dir] * 0.24;
+        sim.ry = a.sy + DY[a.dir] * 0.24;
+        sim.rz = a.z0;
+        cliffDepth = 1.0;
+      } else {
+        const u = 1 - (p - 0.58) / 0.42;
+        const off = u * 0.24;
+        sim.rx = a.sx + DX[a.dir] * off;
+        sim.ry = a.sy + DY[a.dir] * off;
+        sim.rz = a.z0;
+        sim.wheelPhase -= dt * 10;
+        if (u > 0.72) cliffDepth = (u - 0.72) / 0.28;
+      }
+    }
+
+    if (cliffDepth > 0) {
+      const adcFront = Math.max(55, Math.round(3450 - cliffDepth * 3395));
+      for (let i = 0; i < 4; i++) {
+        sim.irAdc[i] = adcFront;
+        if (adcFront < 1800) sim.irBlack[i] = true;
+        if (adcFront < 420)  sim.irCliff[i] = true;
+      }
+    }
+
+    if (p >= 1) {
+      sim.rx = a.sx; sim.ry = a.sy;
+      sim.rz = tileElevationZ(field.tiles[a.sy][a.sx]);
+      sim.pitchDeg = 0;
+      sim.cliffSaves++;
+      planner.recordWall(a.dir);
+      addPopup(a.sx + DX[a.dir] * 0.48, a.sy + DY[a.dir] * 0.48, '🛡️ IR จับขอบเหว (Δ98%) ไม่ตก!', '#f97316');
+      addLog(`🛡️ กันตกสะพานสำเร็จ! IR หน้าเปลี่ยน 3450→55 (Δ98% ขอบเหว) ที่ (${a.sx},${a.sy}) ทิศ ${DIR_NAME[a.dir]} → เบรก+ถอยทัน ไม่ต้อง Retry!`, 'good');
+      sim.act = null;
+      if (sim.stepOnce) sim.stepOnce = false;
+    }
+  } else if (a.kind === 'AVOID_HOLE') {
+    // 0..0.48 move ~115mm to hole edge (<15% body entry), 0.48..1.0 immediate reverse
+    let off = 0;
+    if (p < 0.48) {
+      off = (p / 0.48) * 0.39;
+      sim.wheelPhase += dt * 9;
+      if (p > 0.38) {
+        sim.irBlack = [true, true, true, true, false, false];
+        sim.irAdc   = [680, 680, 680, 680, 3450, 3450];
+      }
+    } else {
+      off = (1 - (p - 0.48) / 0.52) * 0.39;
+      sim.wheelPhase -= dt * 11;
+      if (p < 0.6) {
+        sim.irBlack = [true, true, true, true, false, false];
+        sim.irAdc   = [680, 680, 680, 680, 3450, 3450];
+      }
+    }
+    sim.rx = a.sx + DX[a.dir] * off;
+    sim.ry = a.sy + DY[a.dir] * off;
+    sim.rz = tileElevationZ(field.tiles[a.sy][a.sx]);
+
+    if (p >= 1) {
+      sim.rx = a.sx; sim.ry = a.sy;
+      sim.holeAvoids++;
+      planner.recordBlackHoleAhead(a.dir);
+      addPopup(a.sx + DX[a.dir], a.sy + DY[a.dir], 'หลุมดำ! เลี่ยงแล้ว', '#ef4444');
+      addLog(`⛔ เจอหลุมดำที่ (${a.sx + DX[a.dir]},${a.sy + DY[a.dir]}) → ถอยปลอดภัย (<15%) และปิดกั้นทั้ง 4 ด้าน`, 'danger');
+      sim.act = null;
+      if (sim.stepOnce) sim.stepOnce = false;
+    }
+  } else if (a.kind === 'MOVE_CELL') {
+    const ease = p;
+    sim.rx = a.sx + (a.ex - a.sx) * ease;
+    sim.ry = a.sy + (a.ey - a.sy) * ease;
+    sim.wheelPhase += dt * (a.fast ? 16 : 11);
+    const baseMoveZ = tileElevationZ(field.tiles[a.sy][a.sx]);
+    if (a.isBump && p > 0.2 && p < 0.85) {
+      // Realistic 7-dowel jitter & pitch ripple
+      const wave = Math.sin(p * Math.PI * 14);
+      sim.rz = baseMoveZ + Math.abs(wave) * 0.025;
+      sim.pitchDeg = wave * 3.2;
+    } else {
+      sim.rz = baseMoveZ;
+    }
+
+    if (p >= 1) {
+      sim.rx = a.ex; sim.ry = a.ey;
+      sim.rz = tileElevationZ(field.tiles[a.ey][a.ex]);
+      sim.pitchDeg = 0;
+      sim.steps++;
+      if (a.fast) sim.fastSteps++;
+      sim.trail.push([a.ex, a.ey]);
+      sim.visitedWorldSet.add(`${a.ex},${a.ey}`);
+
+      const tile = field.tiles[a.ey][a.ex];
+      const sawCP = (tile.kind === TILE_CP);
+      const isDropHere = (tile.kind === TILE_DROP && !planner.isAtStart() && tile.dropWall === a.dir);
+      const newCP = planner.recordStepSuccess(a.dir, 1, sawCP, isDropHere ? tile.dropColor : -1);
+
+      if (newCP) {
+        addPopup(a.ex, a.ey, 'CHECK POINT +15', '#eab308');
+        addLog(`🟡 ผ่านจุด Check Point #${planner.cpCoords.length} ที่ (${a.ex},${a.ey}) (+15 คะแนน)`, 'good');
+      }
+
+      if (tile.kind === TILE_DROP && !(a.ex === field.startX && a.ey === field.startY) && planner.needsDrop(tile.dropColor)) {
+        // หมุนหันหน้าเข้าแถบสี (ถ้ายังไม่ตรง) แล้วปล่อยถุงยังชีพทันที รองรับโซนสีที่ผู้ใช้ย้ายเองทุกมุม!
+        const dropDir = (tile.dropWall >= 0 && tile.dropWall <= 3) ? tile.dropWall : a.dir;
+        const errD = wrapDeg(DIR_DEG[dropDir] - sim.yawDeg);
+        if (Math.abs(errD) <= 2.0) {
+          sim.act = { kind: 'DROP_CUBE', t: 0, dur: 0.95, sx: a.ex, sy: a.ey, dir: dropDir, color: tile.dropColor };
+          setBanner(`📦 พบโซนปล่อยสี${DROP_COLORS[tile.dropColor].thai}! กำลังเปิดเซอร์โวปล่อยถุงยังชีพ`);
+        } else {
+          sim.act = {
+            kind: 'TURN', t: 0, dur: Math.abs(errD) > 130 ? 0.52 : 0.34,
+            fromYaw: sim.yawDeg, deltaYaw: errD, targetDir: dropDir,
+            thenDropColor: tile.dropColor
+          };
+          setBanner(`📦 พบโซนปล่อยสี${DROP_COLORS[tile.dropColor].thai}! หมุนเข้าหาแถบสีก่อนปล่อย`);
+        }
+        updateSensorReadout();
+        updateTelemetryUI();
+        return;
+      }
+
+      sim.act = null;
+      if (sim.stepOnce) sim.stepOnce = false;
+    }
+  } else if (a.kind === 'CROSS_BRIDGE') {
+    sim.rx = a.sx + (a.ex - a.sx) * p;
+    sim.ry = a.sy + (a.ey - a.sy) * p;
+    sim.wheelPhase += dt * 13;
+    const rampGx = Math.max(0, Math.min(field.W - 1, Math.round(sim.rx)));
+    const rampGy = Math.max(0, Math.min(field.H - 1, Math.round(sim.ry)));
+    sim.visitedWorldSet.add(`${rampGx},${rampGy}`);
+
+    // คำนวณความสูงและมุมเงยตามตำแหน่งจริงบนทางลาด (รองรับทั้ง 2 ช่อง ขึ้น->ลง, 3 ช่อง ขึ้น->พื้น->ลง, และทุกทิศ N/E/S/W!)
+    const surf = sampleBridgeOrBump(sim.rx, sim.ry, a.ex - a.sx, a.ey - a.sy);
+    sim.rz = surf.rz;
+    sim.pitchDeg = surf.pitchDeg;
+
+    if (p >= 1) {
+      sim.rx = a.ex; sim.ry = a.ey; sim.rz = a.z1; sim.pitchDeg = 0;
+      sim.steps += a.cellsMoved;
+      sim.trail.push([a.ex, a.ey]);
+      sim.visitedWorldSet.add(`${a.ex},${a.ey}`);
+
+      const tile = field.tiles[a.ey][a.ex];
+      const newCP = planner.recordStepSuccess(a.dir, a.cellsMoved, tile.kind === TILE_CP, -1);
+      if (newCP) {
+        addPopup(a.ex, a.ey, 'CHECK POINT +15', '#eab308');
+        addLog(`🟡 ผ่านจุด Check Point #${planner.cpCoords.length} ที่ (${a.ex},${a.ey}) (+15 คะแนน)`, 'good');
+      }
+      if (tile.kind === TILE_DROP && !(a.ex === field.startX && a.ey === field.startY) && planner.needsDrop(tile.dropColor)) {
+        const dropDir = (tile.dropWall >= 0 && tile.dropWall <= 3) ? tile.dropWall : a.dir;
+        const errD = wrapDeg(DIR_DEG[dropDir] - sim.yawDeg);
+        if (Math.abs(errD) <= 2.0) {
+          sim.act = { kind: 'DROP_CUBE', t: 0, dur: 0.95, sx: a.ex, sy: a.ey, dir: dropDir, color: tile.dropColor };
+        } else {
+          sim.act = {
+            kind: 'TURN', t: 0, dur: Math.abs(errD) > 130 ? 0.52 : 0.34,
+            fromYaw: sim.yawDeg, deltaYaw: errD, targetDir: dropDir,
+            thenDropColor: tile.dropColor
+          };
+        }
+        updateSensorReadout();
+        updateTelemetryUI();
+        return;
+      }
+      sim.act = null;
+      if (sim.stepOnce) sim.stepOnce = false;
+    }
+  } else if (a.kind === 'DROP_CUBE') {
+    const baseZ = tileElevationZ(field.tiles[a.sy][a.sx]);
+    sim.rz = baseZ;
+    let off = 0;
+    if (p < 0.28) {
+      off = (p / 0.28) * 0.15;
+      sim.servoOpenColor = -1;
+    } else if (p < 0.72) {
+      off = 0.15;
+      sim.servoOpenColor = a.color;
+      const dropP = (p - 0.28) / 0.44;
+      sim.fallingCube = {
+        x: a.sx + DX[a.dir] * 0.34,
+        y: a.sy + DY[a.dir] * 0.34,
+        z: baseZ + Math.max(0.02, (1 - dropP) * 0.18),
+        color: a.color
+      };
+    } else {
+      off = (1 - (p - 0.72) / 0.28) * 0.15;
+      sim.servoOpenColor = -1;
+      sim.fallingCube = null;
+    }
+    sim.rx = a.sx + DX[a.dir] * off;
+    sim.ry = a.sy + DY[a.dir] * off;
+    sim.rz = tileElevationZ(field.tiles[a.sy][a.sx]);
+
+    if (p >= 1) {
+      sim.rx = a.sx; sim.ry = a.sy; sim.rz = baseZ;
+      sim.servoOpenColor = -1;
+      sim.fallingCube = null;
+      if (sim.ammo[a.color] > 0) sim.ammo[a.color]--;
+      field.droppedOnField.push({
+        x: a.sx + DX[a.dir] * 0.34,
+        y: a.sy + DY[a.dir] * 0.34,
+        z: baseZ + 0.01,
+        color: a.color
+      });
+      planner.markDropped(a.color);
+      const colInfo = DROP_COLORS[a.color];
+      addPopup(a.sx, a.ey ?? a.sy, `ปล่อยสี${colInfo.thai} +15`, colInfo.hex);
+      addLog(`📦 ปล่อยถุงยังชีพสี${colInfo.thai} (${colInfo.name}) ที่ (${a.sx},${a.sy}) สำเร็จ (+15 คะแนน)`, 'good');
+      sim.act = null;
+      if (sim.stepOnce) sim.stepOnce = false;
+    }
+  } else if (a.kind === 'RAISE_FLAG') {
+    sim.flagProgress = p;
+    if (p >= 1) {
+      sim.flagProgress = 1;
+      planner.flagRaised = true;
+      sim.running = false;
+      sim.stepOnce = false;
+      sim.act = null;
+      document.getElementById('btnPlayPause').textContent = '▶ เริ่มภารกิจ';
+      setBanner(`🏆 ภารกิจสมบูรณ์ 100 / 100 คะแนน — เวลา ${sim.matchSec.toFixed(1)} วินาที!`);
+      document.getElementById('victoryStats').textContent =
+        `เวลาทั้งหมด ${sim.matchSec.toFixed(1)} วินาที | ก้าวเดิน ${sim.steps} ช่อง (Fast BFS ${sim.fastSteps}) | Retry ${sim.retryCount} ครั้ง`;
+      document.getElementById('victoryOverlay').classList.remove('hidden');
+    }
+  }
+
+  updateSensorReadout();
+  updateTelemetryUI();
+}
+
+function updateSensorReadout() {
+  const gx = Math.max(0, Math.min(field.W - 1, Math.round(sim.rx)));
+  const gy = Math.max(0, Math.min(field.H - 1, Math.round(sim.ry)));
+  const tile = field.tiles[gy][gx];
+  if (tile.kind === TILE_START) {
+    sim.colorLabel = 'RED(ST)'; sim.colorHex = '#dc2626';
+  } else if (tile.kind === TILE_CP) {
+    sim.colorLabel = 'YELLOW'; sim.colorHex = '#eab308';
+  } else if (tile.kind === TILE_DROP) {
+    const ci = DROP_COLORS[tile.dropColor];
+    sim.colorLabel = ci.name; sim.colorHex = ci.hex;
+  } else if (sim.irBlack[1] && sim.irBlack[2]) {
+    sim.colorLabel = 'BLACK'; sim.colorHex = '#111827';
+  } else {
+    sim.colorLabel = 'WHITE'; sim.colorHex = '#f8fafc';
+  }
+}
+
+function updateTelemetryUI() {
+  document.getElementById('uiScore').textContent = `${planner.getScore()} / 100`;
+  document.getElementById('uiTimer').textContent = formatTime(sim.matchSec);
+  document.getElementById('uiRetryCnt').textContent = `${sim.retryCount}`;
+  document.getElementById('uiPose').textContent = `P(${Math.round(sim.rx)},${Math.round(sim.ry)}) ${DIR_NAME[planner.curDir]}`;
+  document.getElementById('uiYaw').textContent = `${sim.yawDeg >= 0 ? '+' : ''}${sim.yawDeg.toFixed(1)}°`;
+  document.getElementById('uiPitch').textContent = `${sim.pitchDeg >= 0 ? '+' : ''}${sim.pitchDeg.toFixed(1)}°`;
+  document.getElementById('uiColorName').textContent = sim.colorLabel;
+  document.getElementById('uiColorDot').style.backgroundColor = sim.colorHex;
+  document.getElementById('uiSteps').textContent = `${sim.steps}`;
+  document.getElementById('uiFastBFS').textContent = `${sim.fastSteps}`;
+  document.getElementById('uiHoles').textContent = `${sim.holeAvoids}`;
+
+  // Checkpoints
+  [1, 2].forEach(i => {
+    const el = document.getElementById(`cpDot${i}`);
+    if (planner.cpCoords.length >= i) {
+      el.className = 'w-5 h-5 rounded-full bg-yellow-400 border-2 border-yellow-600 flex items-center justify-center text-xs font-bold text-neutral-900';
+      el.textContent = '✓';
+    } else {
+      el.className = 'w-5 h-5 rounded-full border-2 border-yellow-500/40 flex items-center justify-center text-xs font-bold text-[var(--muted-foreground)]';
+      el.textContent = `${i}`;
+    }
+  });
+
+  // 4 Supply Bays
+  const bayKeys = ['R', 'G', 'B', 'Y'];
+  bayKeys.forEach((k, idx) => {
+    const box = document.getElementById(`bay${k}`);
+    const stat = document.getElementById(`bay${k}Stat`);
+    const done = (planner.droppedMask & (1 << idx)) !== 0;
+    if (done) {
+      box.className = 'p-2 rounded-lg border-2 border-emerald-500 bg-emerald-500/10';
+      stat.className = 'text-xs font-bold text-emerald-500';
+      stat.textContent = `✓ +15 (${sim.ammo[idx]})`;
+    } else {
+      box.className = 'p-2 rounded-lg border border-[var(--border)] bg-[var(--background)]';
+      stat.className = 'text-xs text-[var(--muted-foreground)]';
+      stat.textContent = `เหลือ ${sim.ammo[idx]}`;
+    }
+  });
+
+  // Flag badge
+  const fb = document.getElementById('uiFlagBadge');
+  if (sim.flagProgress > 0.5) {
+    fb.className = 'text-xs font-bold px-2.5 py-0.5 rounded-md bg-emerald-600 text-white';
+    fb.textContent = '🚩 ยกธงแล้ว (+10)';
+  } else {
+    fb.className = 'text-xs font-semibold px-2 py-0.5 rounded-md bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)]';
+    fb.textContent = 'ธง: พับเก็บ';
+  }
+
+  // IR 6 bars + Live ADC & ΔIR Cliff Guard Gauge
+  const irNames = ['FL2', 'FL1', 'FR1', 'FR2', 'SL', 'SR'];
+  let minAdc = 3450;
+  let anyCliff = false;
+  let anyBlack = false;
+  for (let i = 0; i < 6; i++) {
+    const el = document.getElementById(`ir${i}`);
+    const v = sim.irAdc[i];
+    if (v < minAdc) minAdc = v;
+    if (sim.irCliff[i]) anyCliff = true;
+    if (sim.irBlack[i]) anyBlack = true;
+    el.innerHTML = `${irNames[i]}<br/>${v}`;
+    if (sim.irCliff[i]) {
+      el.className = 'py-1 rounded-md text-xs font-mono font-bold border-2 border-orange-500 bg-orange-500/30 text-orange-400';
+    } else if (sim.irBlack[i]) {
+      el.className = 'py-1 rounded-md text-xs font-mono font-bold border border-rose-500 bg-rose-500/25 text-rose-500';
+    } else {
+      el.className = 'py-1 rounded-md text-xs font-mono font-bold border border-[var(--border)] bg-emerald-500/15 text-emerald-600 dark:text-emerald-400';
+    }
+  }
+  const deltaPct = Math.max(0, Math.min(100, Math.round(((3450 - minAdc) / 3450) * 100)));
+  sim.irMaxDeltaPct = deltaPct;
+  const lblDelta = document.getElementById('uiIrDeltaLabel');
+  const barDelta = document.getElementById('uiIrDeltaBar');
+  if (lblDelta && barDelta) {
+    barDelta.style.width = `${deltaPct}%`;
+    if (anyCliff || deltaPct >= 88) {
+      lblDelta.className = 'font-mono font-bold text-orange-500';
+      lblDelta.textContent = `🛡️ Δ${deltaPct}% ขอบเหวสะพาน! (${minAdc}) เบรกถอยทัน`;
+      barDelta.className = 'h-full rounded-full bg-orange-500 transition-all duration-75';
+    } else if (anyBlack || deltaPct >= 50) {
+      lblDelta.className = 'font-mono font-bold text-rose-500';
+      lblDelta.textContent = `Δ${deltaPct}% เส้นดำ/หลุม (${minAdc})`;
+      barDelta.className = 'h-full rounded-full bg-rose-500 transition-all duration-75';
+    } else {
+      lblDelta.className = 'font-mono font-bold text-emerald-500';
+      lblDelta.textContent = `Δ${deltaPct}% พื้นขาวปกติ (${minAdc})`;
+      barDelta.className = 'h-full rounded-full bg-emerald-500 transition-all duration-75';
+    }
+  }
+}
+
+// ============================================================================
+//  CANVAS RENDERER: CRISP 3D ISOMETRIC & 2D TOP-DOWN + DETAILED POP-32 MODEL
+// ============================================================================
+const canvas = document.getElementById('simCanvas');
+const ctx = canvas.getContext('2d');
+let viewTransform2D = { ox: 0, oy: 0, cell: 50 };
+
+function resizeCanvas() {
+  const rect = canvas.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.max(300, Math.floor(rect.width * dpr));
+  canvas.height = Math.max(300, Math.floor(rect.height * dpr));
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener('resize', resizeCanvas);
+if (typeof ResizeObserver !== 'undefined') {
+  new ResizeObserver(() => resizeCanvas()).observe(canvas);
+}
+
+function isLightTheme() {
+  if (document.documentElement.classList.contains('light')) return true;
+  if (document.documentElement.classList.contains('dark')) return false;
+  const bg = getComputedStyle(document.body).backgroundColor;
+  const m = bg.match(/\d+/g);
+  if (!m) return false;
+  return (Number(m[0]) * 0.299 + Number(m[1]) * 0.587 + Number(m[2]) * 0.114) > 150;
+}
+
+// ---- 3D Isometric Projection Helper ----
+function makeIsoProjector(w, h) {
+  const spanX = field.W + field.H;
+  const spanY = (field.W + field.H) * 0.5;
+  const tileIsoW = Math.min((w - 80) / spanX, (h - 95) / (spanY + 1.0)) * 1.92;
+  const cosA = 0.866; // 30 deg
+  const sinA = 0.45;  // slightly steeper for great readability
+  const scale = tileIsoW * 0.55;
+
+  // Center the field in viewport
+  const cxW = (field.W - 1) * 0.5;
+  const cyW = (field.H - 1) * 0.5;
+  const projRaw = (wx, wy, wz = 0) => {
+    const rx = wx - cxW;
+    const ry = cyW - wy; // invert Y so North (+y) goes upper-left/up nicely
+    const sx = (rx - ry) * cosA * scale;
+    const sy = (rx + ry) * sinA * scale - wz * scale * 1.15;
+    return [w * 0.5 + sx, h * 0.53 + sy];
+  };
+  return { proj: projRaw, scale };
+}
+
+function drawIsoPoly(proj, pts, fill, stroke = null, lw = 1) {
+  ctx.beginPath();
+  pts.forEach((p, idx) => {
+    const [sx, sy] = proj(p[0], p[1], p[2] || 0);
+    if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+  });
+  ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+}
+
+function drawIsoBox(proj, cx, cy, z0, sx, sy, sz, yawRad, pitchRad, topCol, leftCol, rightCol, strokeCol = 'rgba(0,0,0,0.28)') {
+  const cosY = Math.cos(yawRad), sinY = Math.sin(yawRad);
+  const cosP = Math.cos(pitchRad), sinP = Math.sin(pitchRad);
+
+  // Transform local (lx=right, ly=forward, lz=up) -> world (wx, wy, wz)
+  // Note: yawRad = 0 faces North (+Y), +90° faces East (+X)
+  const toW = (lx, ly, lz) => {
+    // Pitch around local X axis (nose +Y tilts up into +Z)
+    const py = ly * cosP - lz * sinP;
+    const pz = ly * sinP + lz * cosP;
+    // Yaw CW: forward (+Y) rotates toward +X
+    const wx = cx + lx * cosY + py * sinY;
+    const wy = cy - lx * sinY + py * cosY;
+    const wz = z0 + pz;
+    return [wx, wy, wz];
+  };
+
+  const hx = sx * 0.5, hy = sy * 0.5;
+  const b0 = toW(-hx, -hy, 0), b1 = toW(hx, -hy, 0), b2 = toW(hx, hy, 0), b3 = toW(-hx, hy, 0);
+  const t0 = toW(-hx, -hy, sz), t1 = toW(hx, -hy, sz), t2 = toW(hx, hy, sz), t3 = toW(-hx, hy, sz);
+
+  // Draw visible vertical faces based on screen-space normal/depth
+  const faces = [
+    { pts: [b0, b1, t1, t0], col: leftCol },
+    { pts: [b1, b2, t2, t1], col: rightCol },
+    { pts: [b2, b3, t3, t2], col: leftCol },
+    { pts: [b3, b0, t0, t3], col: rightCol }
+  ];
+  // Sort side faces back-to-front by average projected Y
+  faces.forEach(f => {
+    let avgY = 0;
+    f.pts.forEach(pt => { avgY += proj(pt[0], pt[1], pt[2])[1]; });
+    f.avgY = avgY / 4;
+  });
+  faces.sort((a, b) => a.avgY - b.avgY);
+  faces.slice(2).forEach(f => drawIsoPoly(proj, f.pts, f.col, strokeCol, 0.8));
+  drawIsoPoly(proj, [t0, t1, t2, t3], topCol, strokeCol, 0.9);
+}
+
+// ============================================================================
+//  TRUE FOG OF WAR VISIBILITY (ห้ามมองทะลุกำแพง! เผยเฉพาะช่องที่เข้าถึงและขอบที่ตรวจจริง)
+// ============================================================================
+function isTileRevealed(x, y) {
+  if (!sim.showFog) return true;
+  if (sim.mode === 'zigzag_opt') {
+    return sim.visitedWorldSet.has(`${x},${y}`);
+  }
+  const px = x - field.startX + planner.START_X;
+  const py = y - field.startY + planner.START_Y;
+  if (!planner.inBounds(px, py)) return false;
+  // เผยเฉพาะช่องที่หุ่นเคยเข้าไปจริง (visited=1) หรือหลุมดำที่หุ่นชนหน้าแล้ว (visited=1) — ไม่เผยช่องหลังกำแพง!
+  return planner.grid[py][px].visited === 1;
+}
+
+function isWallRevealed(x, y, d) {
+  if (!sim.showFog) return true;
+  const nx = x + DX[d], ny = y + DY[d];
+  if (sim.mode === 'zigzag_opt') {
+    return sim.visitedWorldSet.has(`${x},${y}`) ||
+           (nx >= 0 && nx < field.W && ny >= 0 && ny < field.H && sim.visitedWorldSet.has(`${nx},${ny}`));
+  }
+  const px = x - field.startX + planner.START_X;
+  const py = y - field.startY + planner.START_Y;
+  if (planner.inBounds(px, py) &&
+      planner.grid[py][px].visited === 1 &&
+      (planner.grid[py][px].checkedMask & (1 << d)) !== 0) {
+    return true;
+  }
+  if (nx >= 0 && nx < field.W && ny >= 0 && ny < field.H) {
+    const npx = nx - field.startX + planner.START_X;
+    const npy = ny - field.startY + planner.START_Y;
+    const opp = (d + 2) & 3;
+    if (planner.inBounds(npx, npy) &&
+        planner.grid[npy][npx].visited === 1 &&
+        (planner.grid[npy][npx].checkedMask & (1 << opp)) !== 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function drawTileFeature3D(proj, scale, x, y, tile, zBase) {
+  if (tile.kind === TILE_START) {
+    drawIsoPoly(proj, [
+      [x - 0.44, y - 0.44, zBase + 0.002], [x + 0.44, y - 0.44, zBase + 0.002],
+      [x + 0.44, y + 0.44, zBase + 0.002], [x - 0.44, y + 0.44, zBase + 0.002]
+    ], '#dc2626');
+    const [sx, sy] = proj(x, y, zBase + 0.01);
+    ctx.fillStyle = '#111827';
+    ctx.font = `bold ${Math.max(11, scale * 0.24)}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('START', sx, sy);
+  } else if (tile.kind === TILE_HOLE) {
+    const r = 0.34;
+    drawIsoPoly(proj, [
+      [x - r, y - r, zBase + 0.003], [x + r, y - r, zBase + 0.003],
+      [x + r, y + r, zBase + 0.003], [x - r, y + r, zBase + 0.003]
+    ], '#09090b', '#ef4444', 1.1);
+  } else if (tile.kind === TILE_CP) {
+    const [sx, sy] = proj(x, y, zBase + 0.006);
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, scale * 0.14, scale * 0.085, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#facc15';
+    ctx.fill();
+    ctx.strokeStyle = '#ca8a04';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+  } else if (tile.kind === TILE_DROP) {
+    const col = DROP_COLORS[tile.dropColor].hex;
+    const b = 0.34;
+    let pts;
+    if (tile.dropWall === DIR_N) pts = [[x - 0.44, y + 0.46 - b, zBase + 0.004], [x + 0.44, y + 0.46 - b, zBase + 0.004], [x + 0.44, y + 0.44, zBase + 0.004], [x - 0.44, y + 0.44, zBase + 0.004]];
+    else if (tile.dropWall === DIR_S) pts = [[x - 0.44, y - 0.44, zBase + 0.004], [x + 0.44, y - 0.44, zBase + 0.004], [x + 0.44, y - 0.46 + b, zBase + 0.004], [x - 0.44, y - 0.46 + b, zBase + 0.004]];
+    else if (tile.dropWall === DIR_E) pts = [[x + 0.46 - b, y - 0.44, zBase + 0.004], [x + 0.44, y - 0.44, zBase + 0.004], [x + 0.44, y + 0.44, zBase + 0.004], [x + 0.46 - b, y + 0.44, zBase + 0.004]];
+    else pts = [[x - 0.44, y - 0.44, zBase + 0.004], [x - 0.46 + b, y - 0.44, zBase + 0.004], [x - 0.46 + b, y + 0.44, zBase + 0.004], [x - 0.44, y + 0.44, zBase + 0.004]];
+    drawIsoPoly(proj, pts, col);
+  } else if (tile.kind === TILE_BUMP) {
+    for (let i = 0; i < 7; i++) {
+      const oy = -0.36 + (i / 6) * 0.72;
+      const [a1, a2] = proj(x - 0.40, y + oy, zBase + 0.015);
+      const [b1, b2] = proj(x + 0.40, y + oy, zBase + 0.015);
+      ctx.beginPath();
+      ctx.moveTo(a1, a2); ctx.lineTo(b1, b2);
+      ctx.strokeStyle = '#b45309';
+      ctx.lineWidth = Math.max(2.2, scale * 0.045);
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    }
+  }
+}
+
+function drawScene3D(w, h) {
+  const light = isLightTheme();
+  ctx.fillStyle = light ? '#e2ebe3' : '#0b141a';
+  ctx.fillRect(0, 0, w, h);
+
+  const { proj, scale } = makeIsoProjector(w, h);
+
+  // Green Competition Mat Surround
+  const pad = 0.48;
+  drawIsoPoly(proj, [
+    [-0.5 - pad, -0.5 - pad, -0.05],
+    [field.W - 0.5 + pad, -0.5 - pad, -0.05],
+    [field.W - 0.5 + pad, field.H - 0.5 + pad, -0.05],
+    [-0.5 - pad, field.H - 0.5 + pad, -0.05]
+  ], light ? '#88b382' : '#2a4633', light ? '#5e8858' : '#1b3123', 2);
+
+  // Table base slab thickness
+  drawIsoPoly(proj, [
+    [-0.5, -0.5, 0], [field.W - 0.5, -0.5, 0],
+    [field.W - 0.5, -0.5, -0.05], [-0.5, -0.5, -0.05]
+  ], '#334155');
+  drawIsoPoly(proj, [
+    [field.W - 0.5, -0.5, 0], [field.W - 0.5, field.H - 0.5, 0],
+    [field.W - 0.5, field.H - 0.5, -0.05], [field.W - 0.5, -0.5, -0.05]
+  ], '#1e293b');
+
+  // 1. Draw all ground tiles back-to-front (True Fog of War — zero peeking through walls!)
+  for (let y = field.H - 1; y >= 0; y--) {
+    for (let x = 0; x < field.W; x++) {
+      const tile = field.tiles[y][x];
+      const revealed = isTileRevealed(x, y);
+
+      if (!revealed) {
+        // หมอกทึบ Fog of War (ไม่เผยกำแพง/สี/อุปสรรคที่ซ่อนอยู่)
+        const fogFill = light ? '#94a3b8' : '#162230';
+        const fogStroke = light ? '#64748b' : '#233447';
+        drawIsoPoly(proj, [
+          [x - 0.5, y - 0.5, 0], [x + 0.5, y - 0.5, 0],
+          [x + 0.5, y + 0.5, 0], [x - 0.5, y + 0.5, 0]
+        ], fogFill, fogStroke, 0.9);
+        const [fx, fy] = proj(x, y, 0.01);
+        ctx.fillStyle = light ? 'rgba(30,41,59,0.35)' : 'rgba(148,163,184,0.28)';
+        ctx.font = `bold ${Math.max(11, scale * 0.26)}px sans-serif`;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('?', fx, fy);
+      } else {
+        drawIsoPoly(proj, [
+          [x - 0.5, y - 0.5, 0], [x + 0.5, y - 0.5, 0],
+          [x + 0.5, y + 0.5, 0], [x - 0.5, y + 0.5, 0]
+        ], '#f8fafc', '#cbd5e1', 0.8);
+
+        // วาดพื้นปกติที่ z=0 (ถ้าเป็นพื้นเรียบบนยอดสะพาน bridgePart===1 จะไปวาดบนยอดสะพานที่ z=0.24 แทน!)
+        if (!isBridgeTile(tile)) {
+          drawTileFeature3D(proj, scale, x, y, tile, 0);
+        }
+      }
+
+      // วาดเฉพาะเส้นขอบผนังที่เปิดเผยแล้ว (บนตัวสะพานไม่มีเส้นดำเลย!)
+      if (!isBridgeTile(tile)) {
+        const wMask = field.walls[y][x];
+        const bw = 0.048;
+        if ((wMask & (1 << DIR_N)) && isWallRevealed(x, y, DIR_N)) drawIsoPoly(proj, [[x - 0.5, y + 0.5 - bw, 0.006], [x + 0.5, y + 0.5 - bw, 0.006], [x + 0.5, y + 0.5, 0.006], [x - 0.5, y + 0.5, 0.006]], '#111827');
+        if ((wMask & (1 << DIR_S)) && isWallRevealed(x, y, DIR_S)) drawIsoPoly(proj, [[x - 0.5, y - 0.5, 0.006], [x + 0.5, y - 0.5, 0.006], [x + 0.5, y - 0.5 + bw, 0.006], [x - 0.5, y - 0.5 + bw, 0.006]], '#111827');
+        if ((wMask & (1 << DIR_E)) && isWallRevealed(x, y, DIR_E)) drawIsoPoly(proj, [[x + 0.5 - bw, y - 0.5, 0.006], [x + 0.5, y - 0.5, 0.006], [x + 0.5, y + 0.5, 0.006], [x + 0.5 - bw, y + 0.5, 0.006]], '#111827');
+        if ((wMask & (1 << DIR_W)) && isWallRevealed(x, y, DIR_W)) drawIsoPoly(proj, [[x - 0.5, y - 0.5, 0.006], [x - 0.5 + bw, y - 0.5, 0.006], [x - 0.5 + bw, y + 0.5, 0.006], [x - 0.5, y + 0.5, 0.006]], '#111827');
+      }
+    }
+  }
+
+  // 2. Draw 3D Modular Bridge Pieces (ขึ้นสะพาน / พื้นสะพาน 5 ซม. / ลงสะพาน — รองรับทุกทิศ N/E/S/W!)
+  for (let y = field.H - 1; y >= 0; y--) {
+    for (let x = 0; x < field.W; x++) {
+      const tile = field.tiles[y][x];
+      if (!isBridgeTile(tile) || !isTileRevealed(x, y)) continue;
+      const peakH = 0.24;
+      const baseH = 0.008;
+
+      if (isBridgeRamp(tile)) {
+        const upDir = getRampUpDir(tile);
+        // คำนวณความสูง 4 มุม (SW, SE, NE, NW) ตามทิศลาดขึ้น rampUpDir
+        const zSW = (upDir === DIR_W || upDir === DIR_S) ? peakH : baseH;
+        const zSE = (upDir === DIR_E || upDir === DIR_S) ? peakH : baseH;
+        const zNE = (upDir === DIR_E || upDir === DIR_N) ? peakH : baseH;
+        const zNW = (upDir === DIR_W || upDir === DIR_N) ? peakH : baseH;
+        const r = 0.48;
+        // ฐานด้านใต้ด้านหน้า (South & East faces ที่มองเห็นในมุม Isometric)
+        if (zSW > baseH || zSE > baseH) {
+          drawIsoPoly(proj, [
+            [x - r, y - r, baseH], [x + r, y - r, baseH],
+            [x + r, y - r, zSE],   [x - r, y - r, zSW]
+          ], '#64748b', '#334155', 1);
+        }
+        if (zSE > baseH || zNE > baseH) {
+          drawIsoPoly(proj, [
+            [x + r, y - r, baseH], [x + r, y + r, baseH],
+            [x + r, y + r, zNE],   [x + r, y - r, zSE]
+          ], '#475569', '#1e293b', 1);
+        }
+        // ผิวทางลาดด้านบน
+        const rampFill = (tile.bridgePart === 0) ? '#e2e8f0' : '#cbd5e1';
+        drawIsoPoly(proj, [
+          [x - r, y - r, zSW], [x + r, y - r, zSE],
+          [x + r, y + r, zNE], [x - r, y + r, zNW]
+        ], rampFill, '#64748b', 1.2);
+      } else if (tile.bridgePart === 1) {
+        // พื้นเรียบบนยอดสะพาน 5 ซม. (เชื่อมต่อหลายช่องเป็นทางยกระดับหรือตัว L ไร้รอยต่อ และไม่มีเส้นดำบนสะพาน!)
+        const r = 0.49;
+        // โครงรองรับด้านข้างที่มองเห็น (South & East) — วาดเฉพาะด้านที่ไม่ได้เชื่อมกับพื้นสะพานติดกัน
+        const connS = checkBridgeTransition(field, x, y, DIR_S) === 'OK';
+        const connE = checkBridgeTransition(field, x, y, DIR_E) === 'OK';
+        if (!connS) {
+          drawIsoPoly(proj, [
+            [x - r, y - r, baseH], [x + r, y - r, baseH],
+            [x + r, y - r, peakH], [x - r, y - r, peakH]
+          ], '#64748b', '#334155', 1);
+        }
+        if (!connE) {
+          drawIsoPoly(proj, [
+            [x + r, y - r, baseH], [x + r, y + r, baseH],
+            [x + r, y + r, peakH], [x + r, y - r, peakH]
+          ], '#475569', '#1e293b', 1);
+        }
+        // พื้นเรียบสีขาวล้วนด้านบน (ไม่มีเส้นขอบดำ — ใช้เซนเซอร์ ΔIR จับขอบเหว 5 ซม.!)
+        drawIsoPoly(proj, [
+          [x - r, y - r, peakH], [x + r, y - r, peakH],
+          [x + r, y + r, peakH], [x - r, y + r, peakH]
+        ], '#f8fafc', '#cbd5e1', 1.0);
+        // วาดจุดภารกิจที่วางไว้บนพื้นสะพาน (START / CP / โซนสี / ลูกระนาด)
+        drawTileFeature3D(proj, scale, x, y, tile, peakH);
+      }
+    }
+  }
+
+  // 3. Draw Trail, Active BFS Path, or Optimal Golden Zigzag Expressway
+  if (sim.showPath && sim.optTour && sim.optTour.polyline.length > 1) {
+    ctx.save();
+    ctx.beginPath();
+    sim.optTour.polyline.forEach((pt, idx) => {
+      const gx = Math.max(0, Math.min(field.W - 1, Math.round(pt.x)));
+      const gy = Math.max(0, Math.min(field.H - 1, Math.round(pt.y)));
+      const surf = sampleBridgeOrBump(pt.x, pt.y, 1, 0);
+      const z = isBridgeTile(field.tiles[gy][gx]) ? Math.max(0.06, surf.rz + 0.03) : 0.035;
+      const [sx, sy] = proj(pt.x, pt.y, z);
+      if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+    });
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 4;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.stroke();
+
+    // วาดหมายเลขลำดับเป้าหมายที่เร็วที่สุด (1..6)
+    sim.optTour.orderNodes.forEach((n, idx) => {
+      const zMark = tileElevationZ(field.tiles[n.y][n.x]) + 0.14;
+      const [nx, ny] = proj(n.x, n.y, zMark);
+      ctx.beginPath();
+      ctx.arc(nx, ny, 9.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#f59e0b'; ctx.fill();
+      ctx.strokeStyle = '#111827'; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.fillStyle = '#111827';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(String(idx + 1), nx, ny);
+    });
+    ctx.restore();
+  }
+
+  if (sim.showPath && sim.trail.length > 1) {
+    ctx.beginPath();
+    sim.trail.forEach((pt, idx) => {
+      const gx = Math.max(0, Math.min(field.W - 1, Math.round(pt[0])));
+      const gy = Math.max(0, Math.min(field.H - 1, Math.round(pt[1])));
+      const z = isBridgeTile(field.tiles[gy][gx]) ? 0.25 : 0.02;
+      const [sx, sy] = proj(pt[0], pt[1], z);
+      if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+    });
+    ctx.strokeStyle = sim.mode === 'zigzag_opt' ? 'rgba(245, 158, 11, 0.55)' : 'rgba(59, 130, 246, 0.35)';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+  }
+
+  if (sim.showPath && sim.returnZigzagPoly && sim.returnZigzagPoly.length > 1) {
+    ctx.save();
+    ctx.beginPath();
+    sim.returnZigzagPoly.forEach((pt, idx) => {
+      const gx = Math.max(0, Math.min(field.W - 1, Math.round(pt.x)));
+      const gy = Math.max(0, Math.min(field.H - 1, Math.round(pt.y)));
+      const surf = sampleBridgeOrBump(pt.x, pt.y, 1, 0);
+      const z = isBridgeTile(field.tiles[gy][gx]) ? Math.max(0.06, surf.rz + 0.03) : 0.038;
+      const [sx, sy] = proj(pt.x, pt.y, z);
+      if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+    });
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(16, 185, 129, 0.28)';
+    ctx.lineWidth = 8;
+    ctx.stroke();
+    ctx.strokeStyle = '#10b981';
+    ctx.lineWidth = 3.6;
+    ctx.stroke();
+    ctx.restore();
+  } else if (sim.showPath && planner.pathBuf.length > planner.pathIdx) {
+    const bfsPts = planner.getRemainingBFSWorldCoords(field.startX, field.startY);
+    if (bfsPts.length > 1) {
+      ctx.save();
+      ctx.beginPath();
+      bfsPts.forEach((pt, idx) => {
+        const clampedX = Math.max(0, Math.min(field.W - 1, pt[0]));
+        const clampedY = Math.max(0, Math.min(field.H - 1, pt[1]));
+        const z = isBridgeTile(field.tiles[clampedY][clampedX]) ? 0.26 : 0.03;
+        const [sx, sy] = proj(pt[0], pt[1], z);
+        if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      });
+      ctx.setLineDash([6, 5]);
+      ctx.strokeStyle = planner.returningToStart ? '#10b981' : '#06b6d4';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // 4. Dropped Supply Cubes on Field (3D Cubes — รองรับวางบนพื้นเรียบยอดสะพานที่ z=0.25!)
+  for (const cube of field.droppedOnField) {
+    const col = DROP_COLORS[cube.color];
+    drawIsoBox(proj, cube.x, cube.y, cube.z || 0.01, 0.14, 0.14, 0.14, 0, 0, col.light, col.hex, col.hex, '#111827');
+  }
+
+  // 5. Detailed 3D POP-32 Rescue Robot Model
+  drawRobot3D(proj, scale);
+
+  // Falling cube during drop animation
+  if (sim.fallingCube) {
+    const fc = sim.fallingCube;
+    const col = DROP_COLORS[fc.color];
+    drawIsoBox(proj, fc.x, fc.y, fc.z, 0.14, 0.14, 0.14, 0, 0, col.light, col.hex, col.hex, '#111827');
+  }
+
+  // 6. Floating Score/Alert Popups
+  for (const pop of sim.popups) {
+    const [sx, sy] = proj(pop.wx, pop.wy, pop.wz);
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, pop.life));
+    ctx.font = 'bold 13px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#000000';
+    ctx.fillText(pop.text, sx + 1, sy + 1);
+    ctx.fillStyle = pop.color;
+    ctx.fillText(pop.text, sx, sy);
+    ctx.restore();
+  }
+}
+
+function drawRobot3D(proj, scale) {
+  const yawRad = sim.yawDeg * Math.PI / 180;
+  const pitchRad = sim.pitchDeg * Math.PI / 180;
+  const cosY = Math.cos(yawRad), sinY = Math.sin(yawRad);
+  const cosP = Math.cos(pitchRad), sinP = Math.sin(pitchRad);
+
+  const localToWorld = (lx, ly, lz) => {
+    const py = ly * cosP - lz * sinP;
+    const pz = ly * sinP + lz * cosP;
+    return [
+      sim.rx + lx * cosY + py * sinY,
+      sim.ry - lx * sinY + py * cosY,
+      sim.rz + pz
+    ];
+  };
+
+  // Soft shadow on floor/ramp
+  const shadowPts = [[-0.31, -0.31], [0.31, -0.31], [0.31, 0.31], [-0.31, 0.31]].map(([lx, ly]) => [
+    sim.rx + lx * cosY + ly * sinY,
+    sim.ry - lx * sinY + ly * cosY,
+    sim.rz + 0.008
+  ]);
+  drawIsoPoly(proj, shadowPts, 'rgba(0,0,0,0.22)');
+
+  // 4 Rubber Wheels (4WD)
+  const wheelPos = [[-0.29, 0.17], [0.29, 0.17], [-0.29, -0.17], [0.29, -0.17]];
+  for (const [wx, wy] of wheelPos) {
+    const p = localToWorld(wx, wy, 0.01);
+    drawIsoBox(proj, p[0], p[1], p[2], 0.09, 0.21, 0.13, yawRad, pitchRad, '#334155', '#0f172a', '#1e293b');
+  }
+
+  // Main Chassis Deck (180x180 mm scaled = 0.56 tile)
+  drawIsoBox(proj, sim.rx, sim.ry, sim.rz + 0.04, 0.52, 0.56, 0.11, yawRad, pitchRad, '#38bdf8', '#0284c7', '#0369a1');
+
+  // POP-32 Controller Board + Mini OLED on rear-center deck
+  const pcb = localToWorld(0, -0.08, 0.15);
+  drawIsoBox(proj, pcb[0], pcb[1], pcb[2], 0.34, 0.26, 0.04, yawRad, pitchRad, '#1d4ed8', '#1e3a8a', '#1e40af');
+  const oledP = localToWorld(0, -0.07, 0.195);
+  drawIsoBox(proj, oledP[0], oledP[1], oledP[2], 0.18, 0.11, 0.015, yawRad, pitchRad, '#0f172a', '#020617', '#020617', '#38bdf8');
+
+  // 4-Color Supply Cube Dispensers on Front Deck (R, G, B, Y)
+  const bayOffsets = [-0.165, -0.055, 0.055, 0.165];
+  bayOffsets.forEach((bx, idx) => {
+    const col = DROP_COLORS[idx];
+    const isOpen = (sim.servoOpenColor === idx);
+    const bp = localToWorld(bx, 0.17, 0.15);
+    // Hopper frame
+    drawIsoBox(proj, bp[0], bp[1], bp[2], 0.095, 0.11, 0.10, yawRad, pitchRad, '#cbd5e1', '#64748b', '#94a3b8');
+    // Visible supply cube inside if ammo > 0
+    if (sim.ammo[idx] > 0) {
+      const cp = localToWorld(bx, 0.17 + (isOpen ? 0.05 : 0), 0.17);
+      drawIsoBox(proj, cp[0], cp[1], cp[2], 0.075, 0.075, 0.09, yawRad, pitchRad, col.light, col.hex, col.hex);
+    }
+  });
+
+  // Front IR Sensor Bar (4 LEDs) + Side Guard IRs (2 LEDs)
+  const irLocals = [
+    [-0.21, 0.30, 0.03], [-0.08, 0.30, 0.03], [0.08, 0.30, 0.03], [0.21, 0.30, 0.03],
+    [-0.31, 0.0, 0.03],  [0.31, 0.0, 0.03]
+  ];
+  irLocals.forEach(([lx, ly, lz], i) => {
+    const wpt = localToWorld(lx, ly, lz);
+    const [sx, sy] = proj(wpt[0], wpt[1], wpt[2]);
+    ctx.beginPath();
+    ctx.arc(sx, sy, Math.max(2.8, scale * 0.055), 0, Math.PI * 2);
+    ctx.fillStyle = sim.irCliff[i] ? '#f97316' : (sim.irBlack[i] ? '#ef4444' : '#22c55e');
+    ctx.fill();
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  });
+
+  // TCS34725 Color Sensor Glow at Front-Center
+  const tcsW = localToWorld(0, 0.24, 0.02);
+  const [tx, ty] = proj(tcsW[0], tcsW[1], tcsW[2]);
+  ctx.beginPath();
+  ctx.arc(tx, ty, Math.max(3.5, scale * 0.065), 0, Math.PI * 2);
+  ctx.fillStyle = sim.colorHex;
+  ctx.fill();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Animated Flag Mast (SERVO 5) at Rear-Right Corner
+  const baseF = localToWorld(0.18, -0.22, 0.16);
+  const angleRad = sim.flagProgress * (Math.PI * 0.5); // 0 = folded back, 90deg = straight up!
+  const poleLen = 0.52;
+  const tipLocalY = -0.22 - Math.cos(angleRad) * poleLen;
+  const tipLocalZ = 0.16 + Math.sin(angleRad) * poleLen;
+  const tipF = localToWorld(0.18, tipLocalY, tipLocalZ);
+  const [fx0, fy0] = proj(baseF[0], baseF[1], baseF[2]);
+  const [fx1, fy1] = proj(tipF[0], tipF[1], tipF[2]);
+
+  ctx.beginPath();
+  ctx.moveTo(fx0, fy0); ctx.lineTo(fx1, fy1);
+  ctx.strokeStyle = '#f8fafc';
+  ctx.lineWidth = 2.6;
+  ctx.stroke();
+
+  // Victory Pennant Flag at tip
+  if (sim.flagProgress > 0.05) {
+    const wave = Math.sin(performance.now() * 0.008) * 3;
+    ctx.beginPath();
+    ctx.moveTo(fx1, fy1);
+    ctx.lineTo(fx1 + 22, fy1 + 4 + wave);
+    ctx.lineTo(fx1, fy1 + 14);
+    ctx.closePath();
+    ctx.fillStyle = sim.flagProgress >= 0.98 ? '#10b981' : '#f59e0b';
+    ctx.fill();
+    ctx.strokeStyle = '#064e3b';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+}
+
+// ---- 2D Top-Down Tactical & Editor View ----
+function drawScene2D(w, h) {
+  const light = isLightTheme();
+  ctx.fillStyle = light ? '#dbe7dc' : '#0f172a';
+  ctx.fillRect(0, 0, w, h);
+
+  const pad = 28;
+  const cell = Math.floor(Math.min((w - pad * 2) / field.W, (h - pad * 2) / field.H));
+  const ox = Math.floor((w - cell * field.W) * 0.5);
+  const oy = Math.floor((h - cell * field.H) * 0.5);
+  viewTransform2D = { ox, oy, cell };
+
+  // Green mat border
+  ctx.fillStyle = light ? '#88b382' : '#243c2c';
+  ctx.fillRect(ox - 14, oy - 14, cell * field.W + 28, cell * field.H + 28);
+
+  const to2D = (wx, wy) => [ox + (wx + 0.5) * cell, oy + (field.H - 0.5 - wy) * cell];
+
+  for (let y = 0; y < field.H; y++) {
+    for (let x = 0; x < field.W; x++) {
+      const tile = field.tiles[y][x];
+      const tx = ox + x * cell;
+      const ty = oy + (field.H - 1 - y) * cell;
+      const revealed = isTileRevealed(x, y);
+
+      if (!revealed) {
+        // หมอกทึบ Fog of War (ไม่เผยข้อมูลหรือกำแพงที่ซ่อนอยู่ด้านหลัง)
+        ctx.fillStyle = light ? '#94a3b8' : '#162230';
+        ctx.fillRect(tx, ty, cell, cell);
+        ctx.strokeStyle = light ? '#64748b' : '#233447';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(tx, ty, cell, cell);
+        ctx.fillStyle = light ? 'rgba(30,41,59,0.35)' : 'rgba(148,163,184,0.28)';
+        ctx.font = `bold ${Math.max(12, cell * 0.28)}px sans-serif`;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('?', tx + cell * 0.5, ty + cell * 0.5);
+      } else {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(tx, ty, cell, cell);
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(tx, ty, cell, cell);
+
+        // พื้นหลังสะพานแยก 3 ชิ้น (ขึ้นสะพาน | พื้นสะพาน | ลงสะพาน — รองรับทุกทิศ N/E/S/W!)
+        if (isBridgeRamp(tile)) {
+          const upDir = getRampUpDir(tile);
+          let grad;
+          if (upDir === DIR_E)      grad = ctx.createLinearGradient(tx, ty, tx + cell, ty);
+          else if (upDir === DIR_W) grad = ctx.createLinearGradient(tx + cell, ty, tx, ty);
+          else if (upDir === DIR_N) grad = ctx.createLinearGradient(tx, ty + cell, tx, ty);
+          else                      grad = ctx.createLinearGradient(tx, ty, tx, ty + cell);
+          grad.addColorStop(0, '#f1f5f9');
+          grad.addColorStop(1, '#94a3b8');
+          ctx.fillStyle = grad;
+          ctx.fillRect(tx + 2, ty + 2, cell - 4, cell - 4);
+          const arrows = ['↑', '→', '↓', '←'];
+          const showDir = (tile.bridgePart === 0) ? upDir : ((upDir + 2) & 3);
+          const label = (tile.bridgePart === 0) ? `ขึ้น${arrows[showDir]}` : `ลง${arrows[showDir]}`;
+          ctx.fillStyle = '#0f172a';
+          ctx.font = `bold ${Math.max(10, cell * 0.20)}px sans-serif`;
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(label, tx + cell * 0.5, ty + cell * 0.5);
+        } else if (tile.bridgePart === 1) {
+          ctx.fillStyle = '#e2e8f0';
+          ctx.fillRect(tx + 1, ty + 1, cell - 2, cell - 2);
+          ctx.strokeStyle = '#64748b'; ctx.lineWidth = 1.5;
+          ctx.strokeRect(tx + 2, ty + 2, cell - 4, cell - 4);
+          if (tile.kind === TILE_NORMAL) {
+            ctx.fillStyle = '#334155';
+            ctx.font = `bold ${Math.max(10, cell * 0.16)}px sans-serif`;
+            ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.fillText('พื้นสะพาน', tx + cell * 0.5, ty + cell * 0.5);
+          }
+        }
+
+        // วาดจุดภารกิจ (รองรับวางทับบนพื้นเรียบยอดสะพาน bridgePart === 1 ได้ด้วย!)
+        if (tile.kind === TILE_START) {
+          ctx.fillStyle = '#dc2626';
+          ctx.fillRect(tx + 3, ty + 3, cell - 6, cell - 6);
+          ctx.fillStyle = '#111827';
+          ctx.font = `bold ${Math.max(11, cell * 0.22)}px sans-serif`;
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText('START', tx + cell * 0.5, ty + cell * 0.5);
+        } else if (tile.kind === TILE_HOLE) {
+          const m = cell * 0.16;
+          ctx.fillStyle = '#09090b';
+          ctx.fillRect(tx + m, ty + m, cell - m * 2, cell - m * 2);
+          ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 1.5;
+          ctx.strokeRect(tx + m, ty + m, cell - m * 2, cell - m * 2);
+        } else if (tile.kind === TILE_CP) {
+          ctx.beginPath();
+          ctx.arc(tx + cell * 0.5, ty + cell * 0.5, cell * 0.16, 0, Math.PI * 2);
+          ctx.fillStyle = '#facc15'; ctx.fill();
+          ctx.strokeStyle = '#ca8a04'; ctx.lineWidth = 1.6; ctx.stroke();
+        } else if (tile.kind === TILE_DROP) {
+          const col = DROP_COLORS[tile.dropColor].hex;
+          const b = cell * 0.34;
+          ctx.fillStyle = col;
+          if (tile.dropWall === DIR_N) ctx.fillRect(tx + 2, ty + 2, cell - 4, b);
+          else if (tile.dropWall === DIR_S) ctx.fillRect(tx + 2, ty + cell - b - 2, cell - 4, b);
+          else if (tile.dropWall === DIR_E) ctx.fillRect(tx + cell - b - 2, ty + 2, b, cell - 4);
+          else ctx.fillRect(tx + 2, ty + 2, b, cell - 4);
+        } else if (tile.kind === TILE_BUMP) {
+          ctx.strokeStyle = '#b45309'; ctx.lineWidth = Math.max(2, cell * 0.045);
+          for (let i = 0; i < 7; i++) {
+            const ly = ty + cell * 0.12 + (i / 6) * cell * 0.76;
+            ctx.beginPath(); ctx.moveTo(tx + 4, ly); ctx.lineTo(tx + cell - 4, ly); ctx.stroke();
+          }
+        }
+      }
+
+      // วาดเฉพาะเส้นขอบผนังที่เปิดเผยแล้ว (บนตัวสะพานไม่มีเส้นดำเลย — วาดเฉพาะโครงขอบเทาอ่อนของสะพาน!)
+      const wm = field.walls[y][x];
+      const bw = Math.max(3, cell * 0.07);
+      if (!isBridgeTile(tile)) {
+        ctx.fillStyle = '#111827';
+        if ((wm & (1 << DIR_N)) && isWallRevealed(x, y, DIR_N)) ctx.fillRect(tx, ty, cell, bw);
+        if ((wm & (1 << DIR_S)) && isWallRevealed(x, y, DIR_S)) ctx.fillRect(tx, ty + cell - bw, cell, bw);
+        if ((wm & (1 << DIR_W)) && isWallRevealed(x, y, DIR_W)) ctx.fillRect(tx, ty, bw, cell);
+        if ((wm & (1 << DIR_E)) && isWallRevealed(x, y, DIR_E)) ctx.fillRect(tx + cell - bw, ty, bw, cell);
+      } else if (revealed) {
+        // วาดขอบโครงสะพานสีเทา (ไม่ใช่เส้นดำ) เฉพาะด้านที่เป็นขอบเหว 5 ซม. เพื่อแสดงรูปทรงสะพานหักเลี้ยวชัดเจน
+        ctx.save();
+        ctx.strokeStyle = sim.editMode ? '#f97316' : '#64748b';
+        ctx.lineWidth = sim.editMode ? 2.4 : 2.0;
+        if (sim.editMode) ctx.setLineDash([4, 3]);
+        if (checkBridgeTransition(field, x, y, DIR_N) !== 'OK') { ctx.beginPath(); ctx.moveTo(tx + 1, ty + 1); ctx.lineTo(tx + cell - 1, ty + 1); ctx.stroke(); }
+        if (checkBridgeTransition(field, x, y, DIR_S) !== 'OK') { ctx.beginPath(); ctx.moveTo(tx + 1, ty + cell - 1); ctx.lineTo(tx + cell - 1, ty + cell - 1); ctx.stroke(); }
+        if (checkBridgeTransition(field, x, y, DIR_W) !== 'OK') { ctx.beginPath(); ctx.moveTo(tx + 1, ty + 1); ctx.lineTo(tx + 1, ty + cell - 1); ctx.stroke(); }
+        if (checkBridgeTransition(field, x, y, DIR_E) !== 'OK') { ctx.beginPath(); ctx.moveTo(tx + cell - 1, ty + 1); ctx.lineTo(tx + cell - 1, ty + cell - 1); ctx.stroke(); }
+        ctx.restore();
+      }
+    }
+  }
+
+  // Optimal Golden Zigzag Expressway (2D View)
+  if (sim.showPath && sim.optTour && sim.optTour.polyline.length > 1) {
+    ctx.save();
+    ctx.beginPath();
+    sim.optTour.polyline.forEach((pt, idx) => {
+      const [sx, sy] = to2D(pt.x, pt.y);
+      if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+    });
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 4;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.stroke();
+    sim.optTour.orderNodes.forEach((n, idx) => {
+      const [nx, ny] = to2D(n.x, n.y);
+      ctx.beginPath();
+      ctx.arc(nx, ny - cell * 0.28, 9.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#f59e0b'; ctx.fill();
+      ctx.strokeStyle = '#111827'; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.fillStyle = '#111827';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(String(idx + 1), nx, ny - cell * 0.28);
+    });
+    ctx.restore();
+  }
+
+  // Trail & BFS Path
+  if (sim.showPath && sim.trail.length > 1) {
+    ctx.beginPath();
+    sim.trail.forEach((pt, idx) => {
+      const [sx, sy] = to2D(pt[0], pt[1]);
+      if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+    });
+    ctx.strokeStyle = 'rgba(59,130,246,0.4)'; ctx.lineWidth = 3; ctx.stroke();
+  }
+  if (sim.showPath && sim.returnZigzagPoly && sim.returnZigzagPoly.length > 1) {
+    ctx.save();
+    ctx.beginPath();
+    sim.returnZigzagPoly.forEach((pt, idx) => {
+      const [sx, sy] = to2D(pt.x, pt.y);
+      if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+    });
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(16, 185, 129, 0.28)';
+    ctx.lineWidth = 8;
+    ctx.stroke();
+    ctx.strokeStyle = '#10b981';
+    ctx.lineWidth = 3.6;
+    ctx.stroke();
+    ctx.restore();
+  } else if (sim.showPath && planner.pathBuf.length > planner.pathIdx) {
+    const bfsPts = planner.getRemainingBFSWorldCoords(field.startX, field.startY);
+    ctx.save();
+    ctx.beginPath();
+    bfsPts.forEach((pt, idx) => {
+      const [sx, sy] = to2D(pt[0], pt[1]);
+      if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+    });
+    ctx.setLineDash([6, 4]);
+    ctx.strokeStyle = planner.returningToStart ? '#10b981' : '#06b6d4'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.restore();
+  }
+
+  // Dropped cubes
+  for (const cube of field.droppedOnField) {
+    const [sx, sy] = to2D(cube.x, cube.y);
+    const s = cell * 0.16;
+    ctx.fillStyle = DROP_COLORS[cube.color].light;
+    ctx.strokeStyle = '#111827'; ctx.lineWidth = 1.5;
+    ctx.fillRect(sx - s * 0.5, sy - s * 0.5, s, s);
+    ctx.strokeRect(sx - s * 0.5, sy - s * 0.5, s, s);
+  }
+
+  // 2D Top-Down Robot Model
+  const [rcx, rcy] = to2D(sim.rx, sim.ry);
+  ctx.save();
+  ctx.translate(rcx, rcy);
+  ctx.rotate(sim.yawDeg * Math.PI / 180); // 0=North(up), +90=East(right)
+  const rSize = cell * 0.58;
+
+  // 4 Wheels
+  ctx.fillStyle = '#0f172a';
+  const ww = rSize * 0.16, wh = rSize * 0.34;
+  ctx.fillRect(-rSize * 0.58, -rSize * 0.42, ww, wh);
+  ctx.fillRect(rSize * 0.42,  -rSize * 0.42, ww, wh);
+  ctx.fillRect(-rSize * 0.58,  rSize * 0.08, ww, wh);
+  ctx.fillRect(rSize * 0.42,   rSize * 0.08, ww, wh);
+
+  // Chassis
+  ctx.fillStyle = '#0284c7';
+  ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.roundRect(-rSize * 0.46, -rSize * 0.50, rSize * 0.92, rSize * 1.0, 5);
+  ctx.fill(); ctx.stroke();
+
+  // POP-32 Board
+  ctx.fillStyle = '#1e3a8a';
+  ctx.fillRect(-rSize * 0.30, 0, rSize * 0.60, rSize * 0.38);
+
+  // 4 Supply Color Bays
+  [-0.30, -0.10, 0.10, 0.30].forEach((oxBay, i) => {
+    ctx.fillStyle = sim.ammo[i] > 0 ? DROP_COLORS[i].light : '#334155';
+    ctx.fillRect(oxBay * rSize - rSize * 0.08, -rSize * 0.36, rSize * 0.16, rSize * 0.18);
+  });
+
+  // 4 Front IR LEDs + 2 Side IR LEDs
+  const irPos = [
+    [-0.36, -0.52], [-0.14, -0.52], [0.14, -0.52], [0.36, -0.52],
+    [-0.50, 0], [0.50, 0]
+  ];
+  irPos.forEach(([ix, iy], i) => {
+    ctx.beginPath();
+    ctx.arc(ix * rSize, iy * rSize, Math.max(2.5, rSize * 0.08), 0, Math.PI * 2);
+    ctx.fillStyle = sim.irBlack[i] ? '#ef4444' : '#22c55e';
+    ctx.fill();
+  });
+
+  // Flag badge if raised
+  if (sim.flagProgress > 0.2) {
+    ctx.fillStyle = '#10b981';
+    ctx.beginPath();
+    ctx.arc(rSize * 0.32, rSize * 0.32, rSize * 0.20, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.font = `bold ${Math.max(10, rSize * 0.24)}px sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('🚩', rSize * 0.32, rSize * 0.32);
+  }
+  ctx.restore();
+
+  // Drag-and-Drop Visual Preview Highlight (in Edit Mode)
+  if (sim.editMode && sim.dragState) {
+    const ds = sim.dragState;
+    const [sx, sy] = [ox + ds.gx * cell, oy + (field.H - 1 - ds.gy) * cell];
+    ctx.save();
+    ctx.fillStyle = 'rgba(59, 130, 246, 0.25)';
+    ctx.strokeStyle = '#3b82f6';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([5, 3]);
+    ctx.fillRect(sx + 2, sy + 2, cell - 4, cell - 4);
+    ctx.strokeRect(sx + 2, sy + 2, cell - 4, cell - 4);
+    // Arrow from source cell to hovered cell
+    if (ds.gx !== ds.sx || ds.gy !== ds.sy) {
+      const [p0x, p0y] = to2D(ds.sx, ds.sy);
+      const [p1x, p1y] = to2D(ds.gx, ds.gy);
+      ctx.beginPath();
+      ctx.moveTo(p0x, p0y); ctx.lineTo(p1x, p1y);
+      ctx.strokeStyle = '#2563eb'; ctx.lineWidth = 2.5;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Popups
+  for (const pop of sim.popups) {
+    const [sx, sy] = to2D(pop.wx, pop.wy);
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, pop.life));
+    ctx.font = 'bold 13px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#000'; ctx.fillText(pop.text, sx + 1, sy - 16 + 1);
+    ctx.fillStyle = pop.color; ctx.fillText(pop.text, sx, sy - 16);
+    ctx.restore();
+  }
+}
+
+// ============================================================================
+//  INTERACTIVE 2D FIELD EDITOR: DRAG-AND-DROP + CLICK PLACEMENT + VALIDATOR
+// ============================================================================
+function makeNormalTile(preserveBridgeFrom = null) {
+  return {
+    kind: TILE_NORMAL,
+    dropColor: -1,
+    dropWall: -1,
+    bridgeAxis: preserveBridgeFrom ? preserveBridgeFrom.bridgeAxis : 'x',
+    bridgePart: preserveBridgeFrom ? preserveBridgeFrom.bridgePart : -1
+  };
+}
+
+function pickBestDropWall(f, x, y) {
+  const wMask = f.walls[y][x];
+  for (let d = 0; d < 4; d++) {
+    const opp = (d + 2) & 3;
+    if ((wMask & (1 << d)) && !(wMask & (1 << opp))) return d;
+  }
+  for (let d = 0; d < 4; d++) {
+    if (wMask & (1 << d)) return d;
+  }
+  return DIR_S;
+}
+
+function clearEntireBridge(f) {
+  for (let y = 0; y < f.H; y++) {
+    for (let x = 0; x < f.W; x++) {
+      if (f.tiles[y][x].bridgePart >= 0) {
+        f.tiles[y][x].bridgePart = -1;
+      }
+    }
+  }
+}
+
+function moveStartTo(gx, gy) {
+  const target = field.tiles[gy][gx];
+  if (target.kind === TILE_START) return;
+  if (target.kind === TILE_DROP || isBridgeRamp(target)) {
+    addLog('⚠️ วาง START ทับโซนสีหรือทางลาดสะพานไม่ได้ (วางบนพื้นเรียบยอดสะพานได้!)', 'warn');
+    return;
+  }
+  field.tiles[field.startY][field.startX] = makeNormalTile(field.tiles[field.startY][field.startX]);
+  field.startX = gx;
+  field.startY = gy;
+  field.tiles[gy][gx] = {
+    kind: TILE_START, dropColor: -1, dropWall: -1,
+    bridgeAxis: target.bridgeAxis, bridgePart: target.bridgePart
+  };
+  resetRobotFresh(true);
+  addLog(`🚩 ย้ายจุดเริ่มต้น (START) ไปที่ (${gx},${gy})${isBridgeDeck(target) ? ' (บนพื้นเรียบสะพาน!)' : ''}`, 'good');
+  validateEditedField();
+}
+
+function placeOrMoveCheckpoint(gx, gy) {
+  const target = field.tiles[gy][gx];
+  if (target.kind === TILE_START || target.kind === TILE_DROP || isBridgeRamp(target)) {
+    addLog('⚠️ วาง Check Point ทับ START / โซนสี / ทางลาดสะพานไม่ได้ (วางบนพื้นเรียบยอดสะพานได้!)', 'warn');
+    return;
+  }
+  if (target.kind === TILE_CP) {
+    field.tiles[gy][gx] = makeNormalTile(target);
+    resetRobotFresh(true);
+    addLog(`🟡 ลบ Check Point ที่ (${gx},${gy})`, 'info');
+    validateEditedField();
+    return;
+  }
+  const existing = [];
+  for (let y = 0; y < field.H; y++) {
+    for (let x = 0; x < field.W; x++) {
+      if (field.tiles[y][x].kind === TILE_CP) existing.push([x, y]);
+    }
+  }
+  if (existing.length >= 2) {
+    const [ox, oy] = existing[0];
+    field.tiles[oy][ox] = makeNormalTile(field.tiles[oy][ox]);
+  }
+  field.tiles[gy][gx] = {
+    kind: TILE_CP, dropColor: -1, dropWall: -1,
+    bridgeAxis: target.bridgeAxis, bridgePart: target.bridgePart
+  };
+  resetRobotFresh(true);
+  addLog(`🟡 วางจุด Check Point ที่ (${gx},${gy})${isBridgeDeck(target) ? ' (บนพื้นเรียบสะพาน!)' : ''}`, 'good');
+  validateEditedField();
+}
+
+function placeOrMoveDropZone(colorIdx, gx, gy) {
+  const target = field.tiles[gy][gx];
+  if (target.kind === TILE_START || isBridgeRamp(target)) {
+    addLog('⚠️ วางโซนปล่อยสีทับ START หรือทางลาดสะพานไม่ได้ (วางบนพื้นเรียบยอดสะพานได้!)', 'warn');
+    return;
+  }
+  if (target.kind === TILE_DROP && target.dropColor === colorIdx) {
+    target.dropWall = (target.dropWall + 1) & 3;
+    resetRobotFresh(true);
+    addLog(`🔄 หมุนแถบสี${DROP_COLORS[colorIdx].thai} ที่ (${gx},${gy}) ไปด้าน ${DIR_NAME[target.dropWall]}`, 'info');
+    validateEditedField();
+    return;
+  }
+  if (target.kind === TILE_DROP && target.dropColor !== colorIdx) {
+    addLog('⚠️ ช่องนี้เป็นโซนสีอื่นอยู่แล้ว กรุณาย้ายไปช่องว่างก่อน', 'warn');
+    return;
+  }
+  for (let y = 0; y < field.H; y++) {
+    for (let x = 0; x < field.W; x++) {
+      if (field.tiles[y][x].kind === TILE_DROP && field.tiles[y][x].dropColor === colorIdx) {
+        field.tiles[y][x] = makeNormalTile(field.tiles[y][x]);
+      }
+    }
+  }
+  const bestWall = pickBestDropWall(field, gx, gy);
+  field.tiles[gy][gx] = {
+    kind: TILE_DROP, dropColor: colorIdx, dropWall: bestWall,
+    bridgeAxis: target.bridgeAxis, bridgePart: target.bridgePart
+  };
+  resetRobotFresh(true);
+  addLog(`📦 ย้ายจุดปล่อยสี${DROP_COLORS[colorIdx].thai} ไปที่ (${gx},${gy})${isBridgeDeck(target) ? ' (บนพื้นเรียบสะพาน!)' : ''} (แถบสีด้าน ${DIR_NAME[bestWall]})`, 'good');
+  validateEditedField();
+}
+
+function syncSingleBridgeTileWalls(f, gx, gy) {
+  const tile = f.tiles[gy][gx];
+  if (!isBridgeTile(tile)) return;
+  for (let d = 0; d < 4; d++) {
+    const nx = gx + DX[d], ny = gy + DY[d];
+    if (nx < 0 || nx >= f.W || ny < 0 || ny >= f.H) { addWall(f, gx, gy, d); continue; }
+    // บนสะพานไม่มีเส้นดำเลย! (ลบเส้นดำทุกด้านภายใน แล้วให้ระบบฟิสิกส์สะพาน 3 มิติ + เซนเซอร์ ΔIR ป้องกันตก/ห้ามขึ้นข้างแทน)
+    const nb = f.tiles[ny][nx];
+    if (nb.kind === TILE_DROP && nb.dropWall === ((d + 2) & 3)) continue;
+    removeWall(f, gx, gy, d);
+  }
+}
+
+function syncBridgeAndNeighborWalls(f, gx, gy) {
+  syncSingleBridgeTileWalls(f, gx, gy);
+  for (let d = 0; d < 4; d++) {
+    const nx = gx + DX[d], ny = gy + DY[d];
+    if (nx >= 0 && nx < f.W && ny >= 0 && ny < f.H && isBridgeTile(f.tiles[ny][nx])) {
+      syncSingleBridgeTileWalls(f, nx, ny);
+    }
+  }
+}
+
+function applyRampWalls(f, gx, gy, upDir) {
+  syncBridgeAndNeighborWalls(f, gx, gy);
+}
+
+function autoConnectBridgeDeckWalls(f, gx, gy) {
+  syncBridgeAndNeighborWalls(f, gx, gy);
+}
+
+function placeBridgePieceAt(part, gx, gy) {
+  const t = field.tiles[gy][gx];
+  if (part === 0 || part === 2) {
+    // วาง ▲ ขึ้นสะพาน (0) หรือ ▼ ลงสะพาน (2) — คลิกซ้ำบนช่องเดิมเพื่อหมุนทิศ 90° (N/E/S/W)!
+    if (t.kind === TILE_START || t.kind === TILE_DROP) {
+      addLog('⚠️ วางทางลาดขึ้น/ลงทับ START หรือโซนสีไม่ได้ (วางบน "🌉 พื้นสะพาน" ได้!)', 'warn');
+      return;
+    }
+    let nextUpDir;
+    if (t.bridgePart === part) {
+      nextUpDir = (getRampUpDir(t) + 1) & 3;
+    } else {
+      // เลือกทิศเริ่มต้นอัตโนมัติให้หันปลายสูงเข้าหาพื้นสะพานข้างเคียงถ้ามี!
+      nextUpDir = (part === 0) ? DIR_E : DIR_W;
+      for (let d = 0; d < 4; d++) {
+        const nx = gx + DX[d], ny = gy + DY[d];
+        if (nx >= 0 && nx < field.W && ny >= 0 && ny < field.H && isBridgeDeck(field.tiles[ny][nx])) {
+          nextUpDir = d;
+          break;
+        }
+      }
+    }
+    field.tiles[gy][gx] = {
+      kind: TILE_NORMAL, dropColor: -1, dropWall: -1,
+      bridgeAxis: (nextUpDir === DIR_N || nextUpDir === DIR_S) ? 'y' : 'x',
+      bridgePart: part,
+      rampUpDir: nextUpDir
+    };
+    applyRampWalls(field, gx, gy, nextUpDir);
+    const showDir = (part === 0) ? nextUpDir : ((nextUpDir + 2) & 3);
+    resetRobotFresh(true);
+    addLog(`${part === 0 ? '▲ วางสะพานขึ้น' : '▼ วางสะพานลง'} ที่ (${gx},${gy}) ทิศ ${DIR_NAME[showDir]} (คลิกซ้ำเพื่อหมุน 90°)`, 'good');
+    validateEditedField();
+  } else if (part === 1) {
+    // วาง 🌉 พื้นสะพาน (5 ซม.) — เก็บ START/CP/โซนสี/ลูกระนาดเดิมบนช่องนี้ไว้ครบ!
+    if (t.kind === TILE_HOLE) {
+      addLog('⚠️ ลบหลุมดำออกก่อนวางพื้นสะพาน', 'warn');
+      return;
+    }
+    t.bridgePart = 1;
+    t.bridgeAxis = 'x';
+    autoConnectBridgeDeckWalls(field, gx, gy);
+    resetRobotFresh(true);
+    addLog(`🌉 วางพื้นสะพาน 5 ซม. ที่ (${gx},${gy}) — ต่อยาวหรือวางจุดภารกิจด้านบนได้!`, 'good');
+    validateEditedField();
+  }
+}
+
+function validateEditedField() {
+  const badge = document.getElementById('editValidBadge');
+  // BFS จากจุด START ดูว่าเข้าถึงครบ 2 CP + 4 Drop Zones ด้วยฟิสิกส์สะพานที่ถูกต้อง (ไม่ขึ้นด้านข้าง/ไม่ตกสะพาน) หรือไม่
+  const seen = new Set([`${field.startX},${field.startY}`]);
+  const q = [[field.startX, field.startY]];
+  while (q.length) {
+    const [x, y] = q.shift();
+    for (let d = 0; d < 4; d++) {
+      if (field.walls[y][x] & (1 << d)) continue;
+      if (checkBridgeTransition(field, x, y, d) !== 'OK') continue;
+      const nx = x + DX[d], ny = y + DY[d];
+      if (nx < 0 || nx >= field.W || ny < 0 || ny >= field.H) continue;
+      if (field.tiles[ny][nx].kind === TILE_HOLE) continue;
+      const k = `${nx},${ny}`;
+      if (!seen.has(k)) { seen.add(k); q.push([nx, ny]); }
+    }
+  }
+
+  let cpTotal = 0, cpReach = 0;
+  let dropTotal = 0, dropReach = 0;
+  for (let y = 0; y < field.H; y++) {
+    for (let x = 0; x < field.W; x++) {
+      const t = field.tiles[y][x];
+      const ok = seen.has(`${x},${y}`);
+      if (t.kind === TILE_CP) { cpTotal++; if (ok) cpReach++; }
+      if (t.kind === TILE_DROP) { dropTotal++; if (ok) dropReach++; }
+    }
+  }
+
+  if (cpTotal === 2 && cpReach === 2 && dropTotal === 4 && dropReach === 4) {
+    badge.className = 'ml-auto font-semibold text-emerald-500';
+    badge.textContent = '✅ สนามสมบูรณ์! เชื่อมต่อครบ START + 2 CP + 4 สี';
+  } else {
+    badge.className = 'ml-auto font-semibold text-amber-500';
+    badge.textContent = `⚠️ CP:${cpReach}/${cpTotal} สี:${dropReach}/${dropTotal} (เช็คผนังหรือเพิ่มจุดให้ครบ)`;
+  }
+}
+
+function getCanvasGridHit(e) {
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left;
+  const my = e.clientY - rect.top;
+  const { ox, oy, cell } = viewTransform2D;
+  const gx = Math.floor((mx - ox) / cell);
+  const gyInv = Math.floor((my - oy) / cell);
+  const gy = field.H - 1 - gyInv;
+  if (gx < 0 || gx >= field.W || gy < 0 || gy >= field.H) return null;
+  const lx = (mx - ox) - gx * cell;
+  const ly = (my - oy) - gyInv * cell;
+  const dists = [
+    { d: DIR_N, v: ly },
+    { d: DIR_S, v: cell - ly },
+    { d: DIR_W, v: lx },
+    { d: DIR_E, v: cell - lx }
+  ].sort((a, b) => a.v - b.v);
+  return { gx, gy, nearestEdge: dists[0].d, edgeDistRatio: dists[0].v / cell };
+}
+
+function isDraggableTileKind(k) {
+  return k === TILE_START || k === TILE_CP || k === TILE_DROP || k === TILE_HOLE || k === TILE_BUMP;
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (!sim.editMode || sim.viewMode !== '2d') return;
+  const hit = getCanvasGridHit(e);
+  if (!hit) return;
+
+  if (sim.editTool === 'move') {
+    const t = field.tiles[hit.gy][hit.gx];
+    // ถ้ากดโดนจุดที่ลากได้ (และไม่ได้กดชิดขอบมากเกินไป) -> เริ่มโหมดลากย้าย!
+    if (isDraggableTileKind(t.kind) && hit.edgeDistRatio > 0.16) {
+      sim.dragState = {
+        sx: hit.gx, sy: hit.gy,
+        gx: hit.gx, gy: hit.gy,
+        kind: t.kind,
+        dropColor: t.dropColor
+      };
+      canvas.setPointerCapture?.(e.pointerId);
+      return;
+    }
+    // ถ้ากดตรงขอบเส้นดำ -> เปิด/ปิดผนังทันที
+    toggleWall(field, hit.gx, hit.gy, hit.nearestEdge);
+    resetRobotFresh(true);
+    const openedCliff = !(field.walls[hit.gy][hit.gx] & (1 << hit.nearestEdge)) &&
+                        checkBridgeTransition(field, hit.gx, hit.gy, hit.nearestEdge) !== 'OK';
+    addLog(openedCliff
+      ? `⚠️ เปิดขอบเหวสะพาน 5 ซม. ที่ (${hit.gx},${hit.gy}) ทิศ ${DIR_NAME[hit.nearestEdge]} — หุ่นจะใช้ IR จับค่าเปลี่ยนแปลง ΔIR เพื่อเบรก+ถอยทันโดยไม่ต้อง Retry!`
+      : `🧱 สลับผนังที่ (${hit.gx},${hit.gy}) ทิศ ${DIR_NAME[hit.nearestEdge]}`, openedCliff ? 'warn' : 'info');
+    validateEditedField();
+    return;
+  }
+
+  // โหมดเครื่องมือคลิกวางทีละชนิด
+  const { gx, gy, nearestEdge } = hit;
+  if (sim.editTool === 'wall') {
+    toggleWall(field, gx, gy, nearestEdge);
+    resetRobotFresh(true);
+    const openedCliff = !(field.walls[gy][gx] & (1 << nearestEdge)) &&
+                        checkBridgeTransition(field, gx, gy, nearestEdge) !== 'OK';
+    addLog(openedCliff
+      ? `⚠️ เปิดขอบเหวสะพาน 5 ซม. ที่ (${gx},${gy}) ทิศ ${DIR_NAME[nearestEdge]} — หุ่นจะใช้ IR จับค่าเปลี่ยนแปลง ΔIR เพื่อเบรก+ถอยทันโดยไม่ต้อง Retry!`
+      : `🧱 สลับผนังที่ (${gx},${gy}) ทิศ ${DIR_NAME[nearestEdge]}`, openedCliff ? 'warn' : 'info');
+    validateEditedField();
+  } else if (sim.editTool === 'start') {
+    moveStartTo(gx, gy);
+  } else if (sim.editTool === 'cp') {
+    placeOrMoveCheckpoint(gx, gy);
+  } else if (sim.editTool.startsWith('drop_')) {
+    const cIdx = Number(sim.editTool.split('_')[1]);
+    placeOrMoveDropZone(cIdx, gx, gy);
+  } else if (sim.editTool === 'bridge_up') {
+    placeBridgePieceAt(0, gx, gy);
+  } else if (sim.editTool === 'bridge_deck') {
+    placeBridgePieceAt(1, gx, gy);
+  } else if (sim.editTool === 'bridge_down') {
+    placeBridgePieceAt(2, gx, gy);
+  } else {
+    const t = field.tiles[gy][gx];
+    if (t.kind === TILE_START || t.kind === TILE_DROP) {
+      addLog('⚠️ ใช้เครื่องมือย้าย START หรือ โซนสี เพื่อย้ายตำแหน่งแทนการลบ', 'warn');
+      return;
+    }
+    if (sim.editTool === 'hole') {
+      if (isBridgeTile(t)) {
+        addLog('⚠️ วางหลุมดำบนสะพานไม่ได้', 'warn');
+        return;
+      }
+      field.tiles[gy][gx] = { kind: TILE_HOLE, dropColor: -1, dropWall: -1, bridgeAxis: 'x', bridgePart: -1, rampUpDir: DIR_E };
+    } else if (sim.editTool === 'bump') {
+      if (isBridgeRamp(t)) {
+        addLog('⚠️ วางลูกระนาดบนทางลาดไม่ได้ (วางบนพื้นสะพานได้!)', 'warn');
+        return;
+      }
+      field.tiles[gy][gx] = { kind: TILE_BUMP, dropColor: -1, dropWall: -1, bridgeAxis: t.bridgeAxis, bridgePart: t.bridgePart, rampUpDir: t.rampUpDir };
+    } else {
+      // เครื่องมือ ⬜ ล้างช่อง: ถ้ามีของบนพื้นสะพานให้ลบของก่อน ถ้าไม่มีของให้ลบเฉพาะชิ้นส่วนสะพานช่องนี้
+      if (isBridgeDeck(t) && t.kind !== TILE_NORMAL) {
+        field.tiles[gy][gx] = makeNormalTile(t);
+      } else {
+        field.tiles[gy][gx] = makeNormalTile(null);
+      }
+      // อัปเดตผนังกันตกของชิ้นส่วนสะพานข้างเคียงทั้งหมด (ทั้งพื้นสะพานและทางลาด!)
+      for (let d = 0; d < 4; d++) {
+        const nx = gx + DX[d], ny = gy + DY[d];
+        if (nx >= 0 && nx < field.W && ny >= 0 && ny < field.H && isBridgeTile(field.tiles[ny][nx])) {
+          syncSingleBridgeTileWalls(field, nx, ny);
+        }
+      }
+    }
+    resetRobotFresh(true);
+    addLog(`✏️ แก้ไขช่อง (${gx},${gy}) เรียบร้อย`, 'info');
+    validateEditedField();
+  }
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  if (!sim.editMode || !sim.dragState) return;
+  const hit = getCanvasGridHit(e);
+  if (hit) {
+    sim.dragState.gx = hit.gx;
+    sim.dragState.gy = hit.gy;
+  }
+});
+
+canvas.addEventListener('pointerup', (e) => {
+  if (!sim.editMode || !sim.dragState) return;
+  const ds = sim.dragState;
+  sim.dragState = null;
+
+  const { sx, sy, gx, gy, kind, dropColor } = ds;
+  if (gx === sx && gy === sy) {
+    if (kind === TILE_DROP) placeOrMoveDropZone(dropColor, gx, gy);
+    return;
+  }
+
+  if (kind === TILE_START) {
+    moveStartTo(gx, gy);
+  } else if (kind === TILE_DROP) {
+    placeOrMoveDropZone(dropColor, gx, gy);
+  } else if (kind === TILE_CP) {
+    const dest = field.tiles[gy][gx];
+    if (dest.kind === TILE_START || dest.kind === TILE_DROP || isBridgeRamp(dest)) {
+      addLog('⚠️ วาง Check Point ทับ START / โซนสี / ทางลาดสะพานไม่ได้ (วางบนพื้นเรียบยอดสะพานได้!)', 'warn');
+      return;
+    }
+    field.tiles[sy][sx] = makeNormalTile(field.tiles[sy][sx]);
+    field.tiles[gy][gx] = { kind: TILE_CP, dropColor: -1, dropWall: -1, bridgeAxis: dest.bridgeAxis, bridgePart: dest.bridgePart };
+    resetRobotFresh(true);
+    addLog(`🟡 ลากย้าย Check Point จาก (${sx},${sy}) → (${gx},${gy})${isBridgeDeck(dest) ? ' (บนพื้นเรียบสะพาน!)' : ''}`, 'good');
+    validateEditedField();
+  } else if (kind === TILE_HOLE || kind === TILE_BUMP) {
+    const dest = field.tiles[gy][gx];
+    if (dest.kind === TILE_START || dest.kind === TILE_DROP || dest.kind === TILE_CP) return;
+    if (kind === TILE_HOLE && isBridgeTile(dest)) return;
+    if (kind === TILE_BUMP && isBridgeRamp(dest)) return;
+    field.tiles[sy][sx] = makeNormalTile(field.tiles[sy][sx]);
+    field.tiles[gy][gx] = { kind, dropColor: -1, dropWall: -1, bridgeAxis: dest.bridgeAxis, bridgePart: dest.bridgePart };
+    resetRobotFresh(true);
+    addLog(`✋ ลากย้ายอุปสรรคจาก (${sx},${sy}) → (${gx},${gy})`, 'info');
+    validateEditedField();
+  }
+});
+
+// ============================================================================
+//  UI EVENT WIRING & ANIMATION LOOP
+// ============================================================================
+function syncViewButtons() {
+  const b3 = document.getElementById('btnView3D');
+  const b2 = document.getElementById('btnView2D');
+  const be = document.getElementById('btnEditMode');
+  const eb = document.getElementById('editBar');
+
+  const actCls = 'btn-pill px-3 py-1.5 rounded-lg font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer';
+  const offCls = 'btn-pill px-3 py-1.5 rounded-lg font-semibold bg-[var(--background)] text-[var(--foreground)] border border-[var(--border)] cursor-pointer';
+
+  b3.className = sim.viewMode === '3d' ? actCls : offCls;
+  b2.className = sim.viewMode === '2d' ? actCls : offCls;
+  be.className = sim.editMode ? actCls : offCls;
+  eb.classList.toggle('hidden', !sim.editMode);
+}
+
+document.getElementById('btnPlayPause').addEventListener('click', () => {
+  if (planner.flagRaised) resetRobotFresh();
+  sim.editMode = false;
+  syncViewButtons();
+  sim.running = !sim.running;
+  document.getElementById('btnPlayPause').textContent = sim.running ? '⏸ หยุดชั่วคราว' : '▶ ทำต่อ';
+});
+
+document.getElementById('btnFastestZigzag').addEventListener('click', () => {
+  sim.editMode = false;
+  syncViewButtons();
+  const tour = computeOptimalZigzagTour(field, planner.returnToStartBeforeFlag);
+  if (!tour) {
+    setBanner('⚠️ ไม่พบเส้นทางเชื่อมต่อครบทุกจุด (กรุณาเช็คผนังในโหมดแก้ไขสนาม)');
+    addLog('⚠️ คำนวณ TSP ไม่สำเร็จ: มีบางจุดถูกผนังปิดตาย', 'danger');
+    return;
+  }
+  resetRobotFresh(true);
+  sim.mode = 'zigzag_opt';
+  sim.optTour = tour;
+  sim.optIdx = 0;
+  sim.running = true;
+  document.getElementById('btnPlayPause').textContent = '⏸ หยุดชั่วคราว';
+  addLog(`⚡ คำนวณเส้นทางเร็วที่สุด (TSP + ซิกแซก 45°): ระยะ ${(tour.zigzagDistMm / 1000).toFixed(2)} ม. (ประหยัด ${tour.savedPct.toFixed(1)}% | ลัดเฉียง ${tour.diagCount} ช่วง + ตัดมุมซิกแซก ${tour.bevelCount} มุม!)`, 'win');
+  setBanner(`⚡ เส้นทางซิกแซกเร็วที่สุด: ${(tour.zigzagDistMm / 1000).toFixed(2)} ม. (ประหยัด ${tour.savedPct.toFixed(1)}% จากทางฉาก 90°)`);
+});
+
+document.getElementById('btnStep').addEventListener('click', () => {
+  sim.running = false;
+  sim.stepOnce = true;
+  document.getElementById('btnPlayPause').textContent = '▶ ทำต่อ';
+});
+
+document.getElementById('btnRetry').addEventListener('click', triggerRetryResume);
+document.getElementById('btnResetRobot').addEventListener('click', () => resetRobotFresh());
+
+function generateFromControls() {
+  const level = document.getElementById('selLevel').value;
+  const [W, H] = document.getElementById('selSize').value.split('x').map(Number);
+  const labels = { high: 'ระดับ ม.ปลาย', mid: 'ระดับ ม.ต้น', elem: 'ระดับ ประถม' };
+  document.getElementById('badgeLevel').textContent = labels[level];
+  field = generateRandomField(W, H, level);
+  resetRobotFresh();
+  const brTxt = field.bridgeDesc ? ` | ${field.bridgeDesc}` : '';
+  addLog(`🎲 สุ่มสนามใหม่ ${W}×${H} (${labels[level]}) — START ที่ (${field.startX},${field.startY})${brTxt}`, 'good');
+}
+
+document.getElementById('btnRandomField').addEventListener('click', generateFromControls);
+document.getElementById('selLevel').addEventListener('change', generateFromControls);
+document.getElementById('selSize').addEventListener('change', generateFromControls);
+
+document.getElementById('btnPresetPDF').addEventListener('click', () => {
+  document.getElementById('selLevel').value = 'high';
+  document.getElementById('selSize').value = '8x4';
+  document.getElementById('badgeLevel').textContent = 'สนาม สพฐ. หน้า 7 (ม.ปลาย)';
+  field = buildPDFPage7Field();
+  resetRobotFresh();
+  addLog('📋 โหลดสนามจำลอง ม.ปลาย ตามเอกสาร สพฐ. หน้า 7 เรียบร้อย', 'info');
+});
+
+document.getElementById('btnView3D').addEventListener('click', () => {
+  sim.viewMode = '3d'; sim.editMode = false; syncViewButtons();
+});
+document.getElementById('btnView2D').addEventListener('click', () => {
+  sim.viewMode = '2d'; syncViewButtons();
+});
+document.getElementById('btnEditMode').addEventListener('click', () => {
+  sim.editMode = !sim.editMode;
+  if (sim.editMode) { sim.viewMode = '2d'; sim.running = false; validateEditedField(); }
+  syncViewButtons();
+});
+
+document.querySelectorAll('.edit-tool').forEach(btn => {
+  btn.addEventListener('click', () => {
+    sim.editTool = btn.dataset.tool;
+    document.querySelectorAll('.edit-tool').forEach(b => {
+      b.className = b === btn
+        ? 'edit-tool px-2.5 py-1 rounded-md border border-[var(--border)] font-medium cursor-pointer bg-[var(--primary)] text-[var(--primary-foreground)]'
+        : 'edit-tool px-2.5 py-1 rounded-md border border-[var(--border)] font-medium cursor-pointer bg-[var(--card)] text-[var(--foreground)]';
+    });
+  });
+});
+
+document.getElementById('chkReturnStart').addEventListener('change', e => {
+  planner.returnToStartBeforeFlag = e.target.checked;
+});
+document.getElementById('chkFog').addEventListener('change', e => { sim.showFog = e.target.checked; });
+document.getElementById('chkPath').addEventListener('change', e => { sim.showPath = e.target.checked; });
+document.getElementById('rngSpeed').addEventListener('input', e => {
+  sim.speedMult = parseFloat(e.target.value);
+  document.getElementById('lblSpeed').textContent = `${sim.speedMult.toFixed(1)}x`;
+});
+document.getElementById('btnClearLog').addEventListener('click', () => { document.getElementById('logBox').innerHTML = ''; });
+document.getElementById('btnVictoryClose').addEventListener('click', () => { document.getElementById('victoryOverlay').classList.add('hidden'); });
+document.getElementById('btnVictoryRandom').addEventListener('click', () => {
+  generateFromControls();
+  sim.running = true;
+  document.getElementById('btnPlayPause').textContent = '⏸ หยุดชั่วคราว';
+});
+
+// Boot with PDF Page 7 High School Field
+field = buildPDFPage7Field();
+resizeCanvas();
+resetRobotFresh();
+syncViewButtons();
+
+let lastTs = performance.now();
+function frameLoop(ts) {
+  const dt = (ts - lastTs) / 1000;
+  lastTs = ts;
+  updateSimulation(dt);
+  const rect = canvas.getBoundingClientRect();
+  if (sim.viewMode === '3d') drawScene3D(rect.width, rect.height);
+  else drawScene2D(rect.width, rect.height);
+  requestAnimationFrame(frameLoop);
+}
+requestAnimationFrame(frameLoop);
+</script>
+</body>
+</html>
