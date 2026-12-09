@@ -161,10 +161,19 @@
 
         <!-- Canvas Container -->
         <div class="relative rounded-xl overflow-hidden border border-[var(--border)] bg-[var(--background)]">
-          <canvas id="simCanvas" class="w-full" style="height: 460px;"></canvas>
+          <canvas id="simCanvas" class="w-full cursor-grab" style="height: 460px;"></canvas>
           <!-- Status Pill Overlay -->
-          <div id="statusBanner" class="absolute top-3 left-3 px-3 py-1.5 rounded-lg text-xs font-semibold backdrop-blur-md bg-[var(--card)]/90 border border-[var(--border)] text-[var(--foreground)] shadow-sm">
+          <div id="statusBanner" class="absolute top-3 left-3 px-3 py-1.5 rounded-lg text-xs font-semibold backdrop-blur-md bg-[var(--card)]/90 border border-[var(--border)] text-[var(--foreground)] shadow-sm pointer-events-none">
             พร้อมเริ่มภารกิจ — กด "เริ่มภารกิจ" หรือ "สุ่มสนามใหม่"
+          </div>
+          <!-- 3D Camera Orbit Controls Overlay -->
+          <div id="cam3dBar" class="absolute bottom-3 right-3 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs backdrop-blur-md bg-[var(--card)]/90 border border-[var(--border)] text-[var(--foreground)] shadow-sm select-none">
+            <span id="lblCam3d" class="font-mono text-[var(--muted-foreground)] mr-1">🔄 ลากหมุน 3D (-45°)</span>
+            <button id="btnCamLeft" title="หมุนซ้าย 45°" class="btn-pill px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] hover:opacity-85 cursor-pointer font-bold">⟲</button>
+            <button id="btnCamRight" title="หมุนขวา 45°" class="btn-pill px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] hover:opacity-85 cursor-pointer font-bold">⟳</button>
+            <button id="btnCamZoomOut" title="ซูมออก" class="btn-pill px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] hover:opacity-85 cursor-pointer font-bold">−</button>
+            <button id="btnCamZoomIn" title="ซูมเข้า" class="btn-pill px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] hover:opacity-85 cursor-pointer font-bold">+</button>
+            <button id="btnCamReset" title="รีเซ็ตมุมกล้อง 3D" class="btn-pill px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] hover:opacity-85 cursor-pointer">↺</button>
           </div>
           <!-- Victory Overlay -->
           <div id="victoryOverlay" class="hidden absolute inset-0 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4">
@@ -2504,26 +2513,60 @@ function isLightTheme() {
   return (Number(m[0]) * 0.299 + Number(m[1]) * 0.587 + Number(m[2]) * 0.114) > 150;
 }
 
-// ---- 3D Isometric Projection Helper ----
-function makeIsoProjector(w, h) {
-  const spanX = field.W + field.H;
-  const spanY = (field.W + field.H) * 0.5;
-  const tileIsoW = Math.min((w - 80) / spanX, (h - 95) / (spanY + 1.0)) * 1.92;
-  const cosA = 0.866; // 30 deg
-  const sinA = 0.45;  // slightly steeper for great readability
-  const scale = tileIsoW * 0.55;
+// ---- 3D Orbit Camera & Rotatable Isometric Projection Helper ----
+const cam3D = {
+  yawDeg: -45,     // หมุนรอบแกน Z ได้อิสระ 360° (-45° = มุม Isometric มาตรฐาน)
+  pitchDeg: 32,    // ก้ม-เงย 18°..75°
+  zoom: 1.0,       // ซูม 0.65x..2.0x
+  dragging: false,
+  lastX: 0,
+  lastY: 0
+};
 
-  // Center the field in viewport
+function updateCam3dLabel() {
+  const el = document.getElementById('lblCam3d');
+  if (el) {
+    const yNorm = Math.round(((cam3D.yawDeg % 360) + 540) % 360 - 180);
+    el.textContent = `🔄 ลากหมุน 3D (${yNorm >= 0 ? '+' : ''}${yNorm}° | ${cam3D.zoom.toFixed(1)}x)`;
+  }
+}
+
+function makeIsoProjector(w, h) {
+  const maxSpan = Math.hypot(field.W, field.H);
+  const baseScale = Math.min((w - 76) / (maxSpan * 1.08), (h - 90) / (maxSpan * 0.72));
+  const scale = baseScale * cam3D.zoom;
+
+  const yawRad = cam3D.yawDeg * Math.PI / 180;
+  const pitchRad = cam3D.pitchDeg * Math.PI / 180;
+  const cosY = Math.cos(yawRad), sinY = Math.sin(yawRad);
+  const cosP = Math.cos(pitchRad), sinP = Math.sin(pitchRad);
+
   const cxW = (field.W - 1) * 0.5;
   const cyW = (field.H - 1) * 0.5;
+
+  // เวกเตอร์ชี้เข้าหากล้องในระนาบ X-Y สำหรับเช็กด้านที่มองเห็น (Back-face culling)
+  const toCamX = -sinY;
+  const toCamY = -cosY;
+
   const projRaw = (wx, wy, wz = 0) => {
-    const rx = wx - cxW;
-    const ry = cyW - wy; // invert Y so North (+y) goes upper-left/up nicely
-    const sx = (rx - ry) * cosA * scale;
-    const sy = (rx + ry) * sinA * scale - wz * scale * 1.15;
+    const dx = wx - cxW;
+    const dy = wy - cyW;
+    const rx =  dx * cosY - dy * sinY;
+    const ry =  dx * sinY + dy * cosY; // +ry = ไกลออกไปด้านหลัง, -ry = ใกล้กล้องด้านหน้า
+    const sx = rx * scale;
+    const sy = -ry * sinP * scale - wz * cosP * scale * 1.15;
     return [w * 0.5 + sx, h * 0.53 + sy];
   };
-  return { proj: projRaw, scale };
+
+  // ค่าระยะลึกจากกล้อง (ยิ่งมาก = ยิ่งอยู่ไกล -> วาดก่อนตาม Painter's Algorithm!)
+  const camDist = (wx, wy, wz = 0) => {
+    const dx = wx - cxW;
+    const dy = wy - cyW;
+    const ry = dx * sinY + dy * cosY;
+    return ry * cosP - wz * sinP;
+  };
+
+  return { proj: projRaw, scale, camDist, toCamX, toCamY };
 }
 
 function drawIsoPoly(proj, pts, fill, stroke = null, lw = 1) {
@@ -2674,7 +2717,7 @@ function drawScene3D(w, h) {
   ctx.fillStyle = light ? '#e2ebe3' : '#0b141a';
   ctx.fillRect(0, 0, w, h);
 
-  const { proj, scale } = makeIsoProjector(w, h);
+  const { proj, scale, camDist, toCamX, toCamY } = makeIsoProjector(w, h);
 
   // Green Competition Mat Surround
   const pad = 0.48;
@@ -2685,19 +2728,43 @@ function drawScene3D(w, h) {
     [-0.5 - pad, field.H - 0.5 + pad, -0.05]
   ], light ? '#88b382' : '#2a4633', light ? '#5e8858' : '#1b3123', 2);
 
-  // Table base slab thickness
-  drawIsoPoly(proj, [
-    [-0.5, -0.5, 0], [field.W - 0.5, -0.5, 0],
-    [field.W - 0.5, -0.5, -0.05], [-0.5, -0.5, -0.05]
-  ], '#334155');
-  drawIsoPoly(proj, [
-    [field.W - 0.5, -0.5, 0], [field.W - 0.5, field.H - 0.5, 0],
-    [field.W - 0.5, field.H - 0.5, -0.05], [field.W - 0.5, -0.5, -0.05]
-  ], '#1e293b');
+  // Table base slab thickness (วาดเฉพาะด้านที่หันหน้าเข้าหากล้องจริงครบทั้ง 360°!)
+  if (toCamY < 0) { // South face (normal 0,-1)
+    drawIsoPoly(proj, [
+      [-0.5, -0.5, 0], [field.W - 0.5, -0.5, 0],
+      [field.W - 0.5, -0.5, -0.05], [-0.5, -0.5, -0.05]
+    ], '#334155');
+  }
+  if (toCamY > 0) { // North face (normal 0,+1)
+    drawIsoPoly(proj, [
+      [-0.5, field.H - 0.5, 0], [field.W - 0.5, field.H - 0.5, 0],
+      [field.W - 0.5, field.H - 0.5, -0.05], [-0.5, field.H - 0.5, -0.05]
+    ], '#334155');
+  }
+  if (toCamX > 0) { // East face (normal +1,0)
+    drawIsoPoly(proj, [
+      [field.W - 0.5, -0.5, 0], [field.W - 0.5, field.H - 0.5, 0],
+      [field.W - 0.5, field.H - 0.5, -0.05], [field.W - 0.5, -0.5, -0.05]
+    ], '#1e293b');
+  }
+  if (toCamX < 0) { // West face (normal -1,0)
+    drawIsoPoly(proj, [
+      [-0.5, -0.5, 0], [-0.5, field.H - 0.5, 0],
+      [-0.5, field.H - 0.5, -0.05], [-0.5, -0.5, -0.05]
+    ], '#1e293b');
+  }
+
+  // เรียงลำดับช่องทั้งหมดจากไกลไปใกล้กล้อง (Painter's Algorithm ใช้ได้สมบูรณ์ทุกมุมหมุน 360°!)
+  const sortedTiles = [];
+  for (let y = 0; y < field.H; y++) {
+    for (let x = 0; x < field.W; x++) {
+      sortedTiles.push({ x, y, d: camDist(x, y, 0) });
+    }
+  }
+  sortedTiles.sort((a, b) => b.d - a.d);
 
   // 1. Draw all ground tiles back-to-front (True Fog of War — zero peeking through walls!)
-  for (let y = field.H - 1; y >= 0; y--) {
-    for (let x = 0; x < field.W; x++) {
+  for (const { x, y } of sortedTiles) {
       const tile = field.tiles[y][x];
       const revealed = isTileRevealed(x, y);
 
@@ -2735,12 +2802,10 @@ function drawScene3D(w, h) {
         if ((wMask & (1 << DIR_E)) && isWallRevealed(x, y, DIR_E)) drawIsoPoly(proj, [[x + 0.5 - bw, y - 0.5, 0.006], [x + 0.5, y - 0.5, 0.006], [x + 0.5, y + 0.5, 0.006], [x + 0.5 - bw, y + 0.5, 0.006]], '#111827');
         if ((wMask & (1 << DIR_W)) && isWallRevealed(x, y, DIR_W)) drawIsoPoly(proj, [[x - 0.5, y - 0.5, 0.006], [x - 0.5 + bw, y - 0.5, 0.006], [x - 0.5 + bw, y + 0.5, 0.006], [x - 0.5, y + 0.5, 0.006]], '#111827');
       }
-    }
   }
 
-  // 2. Draw 3D Modular Bridge Pieces (ขึ้นสะพาน / พื้นสะพาน 5 ซม. / ลงสะพาน — รองรับทุกทิศ N/E/S/W!)
-  for (let y = field.H - 1; y >= 0; y--) {
-    for (let x = 0; x < field.W; x++) {
+  // 2. Draw 3D Modular Bridge Pieces back-to-front (รองรับการหมุนดูรอบทิศ 360° ครบทั้ง 4 ผนังข้าง!)
+  for (const { x, y } of sortedTiles) {
       const tile = field.tiles[y][x];
       if (!isBridgeTile(tile) || !isTileRevealed(x, y)) continue;
       const peakH = 0.24;
@@ -2748,24 +2813,23 @@ function drawScene3D(w, h) {
 
       if (isBridgeRamp(tile)) {
         const upDir = getRampUpDir(tile);
-        // คำนวณความสูง 4 มุม (SW, SE, NE, NW) ตามทิศลาดขึ้น rampUpDir
         const zSW = (upDir === DIR_W || upDir === DIR_S) ? peakH : baseH;
         const zSE = (upDir === DIR_E || upDir === DIR_S) ? peakH : baseH;
         const zNE = (upDir === DIR_E || upDir === DIR_N) ? peakH : baseH;
         const zNW = (upDir === DIR_W || upDir === DIR_N) ? peakH : baseH;
         const r = 0.48;
-        // ฐานด้านใต้ด้านหน้า (South & East faces ที่มองเห็นในมุม Isometric)
-        if (zSW > baseH || zSE > baseH) {
-          drawIsoPoly(proj, [
-            [x - r, y - r, baseH], [x + r, y - r, baseH],
-            [x + r, y - r, zSE],   [x - r, y - r, zSW]
-          ], '#64748b', '#334155', 1);
+        // วาดผนังข้างทางลาดเฉพาะด้านที่หันหน้าเข้าหากล้องและมีความสูง > baseH!
+        if (toCamY < 0 && (zSW > baseH || zSE > baseH)) {
+          drawIsoPoly(proj, [[x - r, y - r, baseH], [x + r, y - r, baseH], [x + r, y - r, zSE], [x - r, y - r, zSW]], '#64748b', '#334155', 1);
         }
-        if (zSE > baseH || zNE > baseH) {
-          drawIsoPoly(proj, [
-            [x + r, y - r, baseH], [x + r, y + r, baseH],
-            [x + r, y + r, zNE],   [x + r, y - r, zSE]
-          ], '#475569', '#1e293b', 1);
+        if (toCamY > 0 && (zNW > baseH || zNE > baseH)) {
+          drawIsoPoly(proj, [[x - r, y + r, baseH], [x + r, y + r, baseH], [x + r, y + r, zNE], [x - r, y + r, zNW]], '#64748b', '#334155', 1);
+        }
+        if (toCamX > 0 && (zSE > baseH || zNE > baseH)) {
+          drawIsoPoly(proj, [[x + r, y - r, baseH], [x + r, y + r, baseH], [x + r, y + r, zNE], [x + r, y - r, zSE]], '#475569', '#1e293b', 1);
+        }
+        if (toCamX < 0 && (zSW > baseH || zNW > baseH)) {
+          drawIsoPoly(proj, [[x - r, y - r, baseH], [x - r, y + r, baseH], [x - r, y + r, zNW], [x - r, y - r, zSW]], '#475569', '#1e293b', 1);
         }
         // ผิวทางลาดด้านบน
         const rampFill = (tile.bridgePart === 0) ? '#e2e8f0' : '#cbd5e1';
@@ -2776,20 +2840,21 @@ function drawScene3D(w, h) {
       } else if (tile.bridgePart === 1) {
         // พื้นเรียบบนยอดสะพาน 5 ซม. (เชื่อมต่อหลายช่องเป็นทางยกระดับหรือตัว L ไร้รอยต่อ และไม่มีเส้นดำบนสะพาน!)
         const r = 0.49;
-        // โครงรองรับด้านข้างที่มองเห็น (South & East) — วาดเฉพาะด้านที่ไม่ได้เชื่อมกับพื้นสะพานติดกัน
+        const connN = checkBridgeTransition(field, x, y, DIR_N) === 'OK';
         const connS = checkBridgeTransition(field, x, y, DIR_S) === 'OK';
         const connE = checkBridgeTransition(field, x, y, DIR_E) === 'OK';
-        if (!connS) {
-          drawIsoPoly(proj, [
-            [x - r, y - r, baseH], [x + r, y - r, baseH],
-            [x + r, y - r, peakH], [x - r, y - r, peakH]
-          ], '#64748b', '#334155', 1);
+        const connW = checkBridgeTransition(field, x, y, DIR_W) === 'OK';
+        if (toCamY < 0 && !connS) {
+          drawIsoPoly(proj, [[x - r, y - r, baseH], [x + r, y - r, baseH], [x + r, y - r, peakH], [x - r, y - r, peakH]], '#64748b', '#334155', 1);
         }
-        if (!connE) {
-          drawIsoPoly(proj, [
-            [x + r, y - r, baseH], [x + r, y + r, baseH],
-            [x + r, y + r, peakH], [x + r, y - r, peakH]
-          ], '#475569', '#1e293b', 1);
+        if (toCamY > 0 && !connN) {
+          drawIsoPoly(proj, [[x - r, y + r, baseH], [x + r, y + r, baseH], [x + r, y + r, peakH], [x - r, y + r, peakH]], '#64748b', '#334155', 1);
+        }
+        if (toCamX > 0 && !connE) {
+          drawIsoPoly(proj, [[x + r, y - r, baseH], [x + r, y + r, baseH], [x + r, y + r, peakH], [x + r, y - r, peakH]], '#475569', '#1e293b', 1);
+        }
+        if (toCamX < 0 && !connW) {
+          drawIsoPoly(proj, [[x - r, y - r, baseH], [x - r, y + r, baseH], [x - r, y + r, peakH], [x - r, y - r, peakH]], '#475569', '#1e293b', 1);
         }
         // พื้นเรียบสีขาวล้วนด้านบน (ไม่มีเส้นขอบดำ — ใช้เซนเซอร์ ΔIR จับขอบเหว 5 ซม.!)
         drawIsoPoly(proj, [
@@ -2799,7 +2864,6 @@ function drawScene3D(w, h) {
         // วาดจุดภารกิจที่วางไว้บนพื้นสะพาน (START / CP / โซนสี / ลูกระนาด)
         drawTileFeature3D(proj, scale, x, y, tile, peakH);
       }
-    }
   }
 
   // 3. Draw Trail, Active BFS Path, or Optimal Golden Zigzag Expressway
@@ -2897,7 +2961,7 @@ function drawScene3D(w, h) {
   }
 
   // 5. Detailed 3D POP-32 Rescue Robot Model
-  drawRobot3D(proj, scale);
+  drawRobot3D(proj, scale, camDist);
 
   // Falling cube during drop animation
   if (sim.fallingCube) {
@@ -2921,7 +2985,7 @@ function drawScene3D(w, h) {
   }
 }
 
-function drawRobot3D(proj, scale) {
+function drawRobot3D(proj, scale, camDist) {
   const yawRad = sim.yawDeg * Math.PI / 180;
   const pitchRad = sim.pitchDeg * Math.PI / 180;
   const cosY = Math.cos(yawRad), sinY = Math.sin(yawRad);
@@ -2945,15 +3009,28 @@ function drawRobot3D(proj, scale) {
   ]);
   drawIsoPoly(proj, shadowPts, 'rgba(0,0,0,0.22)');
 
-  // 4 Rubber Wheels (4WD)
+  // 4 Rubber Wheels (4WD) + Main Chassis Deck sorted back-to-front for 360° camera orbit!
   const wheelPos = [[-0.29, 0.17], [0.29, 0.17], [-0.29, -0.17], [0.29, -0.17]];
-  for (const [wx, wy] of wheelPos) {
+  const chassisD = camDist ? camDist(sim.rx, sim.ry, sim.rz + 0.04) : 0;
+  const wheels = wheelPos.map(([wx, wy]) => {
     const p = localToWorld(wx, wy, 0.01);
-    drawIsoBox(proj, p[0], p[1], p[2], 0.09, 0.21, 0.13, yawRad, pitchRad, '#334155', '#0f172a', '#1e293b');
+    return { p, d: camDist ? camDist(p[0], p[1], p[2]) : 1 };
+  }).sort((a, b) => b.d - a.d);
+
+  for (const w of wheels) {
+    if (w.d >= chassisD) {
+      drawIsoBox(proj, w.p[0], w.p[1], w.p[2], 0.09, 0.21, 0.13, yawRad, pitchRad, '#334155', '#0f172a', '#1e293b');
+    }
   }
 
   // Main Chassis Deck (180x180 mm scaled = 0.56 tile)
   drawIsoBox(proj, sim.rx, sim.ry, sim.rz + 0.04, 0.52, 0.56, 0.11, yawRad, pitchRad, '#38bdf8', '#0284c7', '#0369a1');
+
+  for (const w of wheels) {
+    if (w.d < chassisD) {
+      drawIsoBox(proj, w.p[0], w.p[1], w.p[2], 0.09, 0.21, 0.13, yawRad, pitchRad, '#334155', '#0f172a', '#1e293b');
+    }
+  }
 
   // POP-32 Controller Board + Mini OLED on rear-center deck
   const pcb = localToWorld(0, -0.08, 0.15);
@@ -3601,6 +3678,16 @@ function isDraggableTileKind(k) {
 }
 
 canvas.addEventListener('pointerdown', (e) => {
+  // โหมดมุมมอง 3D: คลิกค้างแล้วลากเพื่อหมุนมุมมอง 360° และก้ม-เงยอิสระ!
+  if (sim.viewMode === '3d') {
+    cam3D.dragging = true;
+    cam3D.lastX = e.clientX;
+    cam3D.lastY = e.clientY;
+    canvas.classList.remove('cursor-grab');
+    canvas.classList.add('cursor-grabbing');
+    canvas.setPointerCapture?.(e.pointerId);
+    return;
+  }
   if (!sim.editMode || sim.viewMode !== '2d') return;
   const hit = getCanvasGridHit(e);
   if (!hit) return;
@@ -3694,6 +3781,16 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 
 canvas.addEventListener('pointermove', (e) => {
+  if (sim.viewMode === '3d' && cam3D.dragging) {
+    const dx = e.clientX - cam3D.lastX;
+    const dy = e.clientY - cam3D.lastY;
+    cam3D.lastX = e.clientX;
+    cam3D.lastY = e.clientY;
+    cam3D.yawDeg += dx * 0.55;
+    cam3D.pitchDeg = Math.max(18, Math.min(75, cam3D.pitchDeg + dy * 0.35));
+    updateCam3dLabel();
+    return;
+  }
   if (!sim.editMode || !sim.dragState) return;
   const hit = getCanvasGridHit(e);
   if (hit) {
@@ -3703,6 +3800,12 @@ canvas.addEventListener('pointermove', (e) => {
 });
 
 canvas.addEventListener('pointerup', (e) => {
+  if (cam3D.dragging) {
+    cam3D.dragging = false;
+    canvas.classList.remove('cursor-grabbing');
+    if (sim.viewMode === '3d') canvas.classList.add('cursor-grab');
+    return;
+  }
   if (!sim.editMode || !sim.dragState) return;
   const ds = sim.dragState;
   sim.dragState = null;
@@ -3757,7 +3860,44 @@ function syncViewButtons() {
   b2.className = sim.viewMode === '2d' ? actCls : offCls;
   be.className = sim.editMode ? actCls : offCls;
   eb.classList.toggle('hidden', !sim.editMode);
+  const cBar = document.getElementById('cam3dBar');
+  if (cBar) cBar.classList.toggle('hidden', sim.viewMode !== '3d');
+  canvas.classList.toggle('cursor-grab', sim.viewMode === '3d');
+  if (sim.viewMode !== '3d') {
+    cam3D.dragging = false;
+    canvas.classList.remove('cursor-grabbing');
+  }
 }
+
+// Mouse wheel zoom + HUD buttons for 3D Orbit Camera
+canvas.addEventListener('wheel', (e) => {
+  if (sim.viewMode !== '3d') return;
+  e.preventDefault();
+  const factor = e.deltaY < 0 ? 1.1 : 0.91;
+  cam3D.zoom = Math.max(0.65, Math.min(2.0, cam3D.zoom * factor));
+  updateCam3dLabel();
+}, { passive: false });
+
+canvas.addEventListener('pointercancel', () => {
+  cam3D.dragging = false;
+  canvas.classList.remove('cursor-grabbing');
+});
+
+document.getElementById('btnCamLeft')?.addEventListener('click', () => {
+  cam3D.yawDeg -= 45; updateCam3dLabel();
+});
+document.getElementById('btnCamRight')?.addEventListener('click', () => {
+  cam3D.yawDeg += 45; updateCam3dLabel();
+});
+document.getElementById('btnCamZoomIn')?.addEventListener('click', () => {
+  cam3D.zoom = Math.min(2.0, cam3D.zoom + 0.15); updateCam3dLabel();
+});
+document.getElementById('btnCamZoomOut')?.addEventListener('click', () => {
+  cam3D.zoom = Math.max(0.65, cam3D.zoom - 0.15); updateCam3dLabel();
+});
+document.getElementById('btnCamReset')?.addEventListener('click', () => {
+  cam3D.yawDeg = -45; cam3D.pitchDeg = 32; cam3D.zoom = 1.0; updateCam3dLabel();
+});
 
 document.getElementById('btnPlayPause').addEventListener('click', () => {
   if (planner.flagRaised) resetRobotFresh();
