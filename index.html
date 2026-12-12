@@ -383,6 +383,14 @@ const DROP_COLORS = [
   { id: 3, key: 'Y', name: 'YELLOW', thai: 'เหลือง', hex: '#eab308', light: '#facc15' }
 ];
 
+// Physical OBB & Supply Cube Geometry (1.0 tile = 300 mm — matches CAD 183.4×160 mm & OBEC 20 mm cube)
+const ROBOT_HALF_W_TILE = 80.0 / 300.0;   // 0.2667 tile (160.0 mm chassis width)
+const ROBOT_HALF_L_TILE = 91.7 / 300.0;   // 0.3057 tile (183.4 mm chassis length)
+const CUBE_HALF_TILE    = 10.0 / 300.0;   // 0.0333 tile (20×20×20 mm cube)
+const DROP_BAND_DEPTH   = 100.0 / 300.0;  // 0.3333 tile (100 mm official OBEC color strip)
+const DROP_CUBE_OFFSET  = 0.425;          // 127.5 mm from tile center (inside outer half of 100 mm color band)
+const DROP_SAFE_BACK    = 0.065;          // 19.5 mm behind center -> 147 mm from cube (> 135.8 mm corner sweep!)
+
 function wrapDeg(d) {
   while (d > 180) d -= 360;
   while (d <= -180) d += 360;
@@ -885,7 +893,7 @@ class RescuePlannerJS {
   initFresh() {
     this.grid = Array.from({ length: this.GRID_H }, () =>
       Array.from({ length: this.GRID_W }, () => ({
-        wallMask: 0, checkedMask: 0, visited: 0, type: 'NORMAL'
+        wallMask: 0, checkedMask: 0, visited: 0, cubeDirMask: 0, type: 'NORMAL'
       }))
     );
     this.curX = this.START_X;
@@ -918,11 +926,28 @@ class RescuePlannerJS {
   setDir(d) { this.curDir = d; }
   needsDrop(c) { return c >= 0 && c <= 3 && ((this.droppedMask & (1 << c)) === 0); }
 
-  markDropped(c) {
+  markDropped(c, dropDir = -1) {
     if (c >= 0 && c <= 3) {
       this.droppedMask |= (1 << c);
-      this.grid[this.curY][this.curX].type = 'DROP_' + c;
+      const cell = this.grid[this.curY][this.curX];
+      cell.type = 'DROP_' + c;
+      if (dropDir >= 0 && dropDir <= 3) {
+        cell.cubeDirMask |= (1 << dropDir);
+        // ทำเครื่องหมายว่าตรวจด้านที่มีกล่องแล้ว เพื่อไม่ให้หุ่นเดินโพรบชนกล่องที่เพิ่งปล่อย!
+        cell.checkedMask |= (1 << dropDir);
+      }
     }
+  }
+
+  hasDroppedCubeAt(x, y) {
+    if (!this.inBounds(x, y)) return false;
+    const cell = this.grid[y][x];
+    if (cell.cubeDirMask !== 0) return true;
+    if (cell.type && cell.type.startsWith('DROP_')) {
+      const c = Number(cell.type.slice(5));
+      return (this.droppedMask & (1 << c)) !== 0;
+    }
+    return false;
   }
 
   recordCheckpoint(x, y) {
@@ -959,6 +984,8 @@ class RescuePlannerJS {
     const bad = (t) => t === 'HOLE' || t === 'BRIDGE';
     if (bad(this.grid[y][x].type) || bad(this.grid[by][bx].type) ||
         bad(this.grid[cy][cx].type) || bad(this.grid[dy][dx].type)) return false;
+    if (this.hasDroppedCubeAt(x, y) || this.hasDroppedCubeAt(bx, by) ||
+        this.hasDroppedCubeAt(cx, cy) || this.hasDroppedCubeAt(dx, dy)) return false;
     return this.isEdgeOpenKnown(x, y, d1) &&
            this.isEdgeOpenKnown(x, y, d2) &&
            this.isEdgeOpenKnown(bx, by, d2) &&
@@ -1079,12 +1106,16 @@ class RescuePlannerJS {
       settled[by][bx] = true;
       if (isGoalFn(bx, by)) { goal = [bx, by]; break; }
 
-      // 4 cardinal dirs (cost 1.0)
+      // 4 cardinal dirs (cost 1.0 + ค่าปรับสูงมากหากผ่านช่องที่ปล่อยกล่องแล้วเพื่อเลี่ยงการชน!)
       for (let d = 0; d < 4; d++) {
         if (!this.isEdgeOpenKnown(bx, by, d)) continue;
         const nx = bx + DX[d], ny = by + DY[d];
         if (!this.inBounds(nx, ny) || settled[ny][nx] || this.grid[ny][nx].type === 'HOLE') continue;
-        const nd = best + 1.0;
+        let stepCost = 1.0;
+        if (this.hasDroppedCubeAt(nx, ny)) stepCost += 200;
+        if (this.grid[by][bx].cubeDirMask & (1 << d)) stepCost += 500;
+        if (this.grid[ny][nx].cubeDirMask & (1 << ((d + 2) & 3))) stepCost += 500;
+        const nd = best + stepCost;
         if (nd < dist[ny][nx]) {
           dist[ny][nx] = nd;
           parent.set(`${nx},${ny}`, [bx, by, d]);
@@ -1164,11 +1195,14 @@ class RescuePlannerJS {
 
     const baseDir = isDiagDir(this.curDir) ? (this.curDir & 3) : this.curDir;
 
-    // 3.1 Straight ahead unchecked
+    // 3.1 Straight ahead unchecked (ห้ามโพรบทับกล่องที่เพิ่งปล่อย!)
     {
       const d = baseDir;
       const nx = this.curX + DX[d], ny = this.curY + DY[d];
-      if ((this.grid[this.curY][this.curX].checkedMask & (1 << d)) === 0 && this.inBounds(nx, ny) && this.grid[ny][nx].type !== 'HOLE') {
+      if ((this.grid[this.curY][this.curX].checkedMask & (1 << d)) === 0 &&
+          (this.grid[this.curY][this.curX].cubeDirMask & (1 << d)) === 0 &&
+          this.inBounds(nx, ny) && this.grid[ny][nx].type !== 'HOLE' &&
+          !this.hasDroppedCubeAt(nx, ny)) {
         return { type: 'MOVE', dir: d, fast: false };
       }
     }
@@ -1177,8 +1211,9 @@ class RescuePlannerJS {
     const order = [baseDir, (baseDir + 1) & 3, (baseDir + 3) & 3, (baseDir + 2) & 3];
     for (const d of order) {
       if (this.grid[this.curY][this.curX].checkedMask & (1 << d)) continue;
+      if (this.grid[this.curY][this.curX].cubeDirMask & (1 << d)) continue;
       const nx = this.curX + DX[d], ny = this.curY + DY[d];
-      if (!this.inBounds(nx, ny) || this.grid[ny][nx].type === 'HOLE') continue;
+      if (!this.inBounds(nx, ny) || this.grid[ny][nx].type === 'HOLE' || this.hasDroppedCubeAt(nx, ny)) continue;
       if (!this.grid[ny][nx].visited) return { type: 'MOVE', dir: d, fast: false };
     }
 
@@ -1190,11 +1225,12 @@ class RescuePlannerJS {
       return { type: 'MOVE', dir: d, fast };
     }
 
-    // 5. Fallback any unchecked edge
+    // 5. Fallback any unchecked edge (เลี่ยงด้านที่มีกล่อง!)
     for (const d of order) {
       if (this.grid[this.curY][this.curX].checkedMask & (1 << d)) continue;
+      if (this.grid[this.curY][this.curX].cubeDirMask & (1 << d)) continue;
       const nx = this.curX + DX[d], ny = this.curY + DY[d];
-      if (!this.inBounds(nx, ny) || this.grid[ny][nx].type === 'HOLE') continue;
+      if (!this.inBounds(nx, ny) || this.grid[ny][nx].type === 'HOLE' || this.hasDroppedCubeAt(nx, ny)) continue;
       return { type: 'MOVE', dir: d, fast: false };
     }
     if (this.computeBFS(true)) {
@@ -1220,9 +1256,9 @@ class RescuePlannerJS {
 }
 
 // ============================================================================
-//  OPTIMAL TSP + 45° ZIGZAG EXPRESSWAY SOLVER (หาเส้นทางเร็วที่สุดทั้งสนาม!)
+//  OPTIMAL TSP + 45° ZIGZAG EXPRESSWAY SOLVER (หาเส้นทางเร็วที่สุดทั้งสนาม + กันชนกล่อง!)
 // ============================================================================
-function fieldCanDiag(f, x, y, d) {
+function fieldCanDiag(f, x, y, d, droppedSet = null) {
   const [d1, d2] = DIAG_COMPONENTS[d];
   const bx = x + DX[d1], by = y + DY[d1];
   const cx = x + DX[d2], cy = y + DY[d2];
@@ -1230,9 +1266,13 @@ function fieldCanDiag(f, x, y, d) {
   if (bx < 0 || bx >= f.W || by < 0 || by >= f.H) return false;
   if (cx < 0 || cx >= f.W || cy < 0 || cy >= f.H) return false;
   if (dx < 0 || dx >= f.W || dy < 0 || dy >= f.H) return false;
-  const bad = (t) => t.kind === TILE_HOLE || t.kind === TILE_BUMP || isBridgeTile(t);
-  if (bad(f.tiles[y][x]) || bad(f.tiles[by][bx]) ||
-      bad(f.tiles[cy][cx]) || bad(f.tiles[dy][dx])) return false;
+  const bad = (tx, ty) => {
+    const t = f.tiles[ty][tx];
+    if (t.kind === TILE_HOLE || t.kind === TILE_BUMP || isBridgeTile(t)) return true;
+    if (droppedSet ? droppedSet.has(`${tx},${ty}`) : (t.kind === TILE_DROP)) return true;
+    return false;
+  };
+  if (bad(x, y) || bad(bx, by) || bad(cx, cy) || bad(dx, dy)) return false;
   // ทั้ง 4 ขอบภายในบล็อก 2×2 ต้องเปิดโล่งทั้งหมด (ไม่มีเส้นดำ -> ปลอดภัย 100%)
   return !(f.walls[y][x] & (1 << d1)) &&
          !(f.walls[y][x] & (1 << d2)) &&
@@ -1240,7 +1280,7 @@ function fieldCanDiag(f, x, y, d) {
          !(f.walls[cy][cx] & (1 << d1));
 }
 
-function fieldDijkstra8(f, sx, sy, tx, ty) {
+function fieldDijkstra8(f, sx, sy, tx, ty, droppedSet = null) {
   const dist = Array.from({ length: f.H }, () => Array(f.W).fill(Infinity));
   const settled = Array.from({ length: f.H }, () => Array(f.W).fill(false));
   const parent = new Map();
@@ -1257,6 +1297,9 @@ function fieldDijkstra8(f, sx, sy, tx, ty) {
     settled[by][bx] = true;
     if (bx === tx && by === ty) break;
 
+    const curT = f.tiles[by][bx];
+    const curHasCube = droppedSet ? droppedSet.has(`${bx},${by}`) : false;
+
     for (let d = 0; d < 4; d++) {
       if (f.walls[by][bx] & (1 << d)) continue;
       if (checkBridgeTransition(f, bx, by, d) !== 'OK') continue;
@@ -1264,13 +1307,18 @@ function fieldDijkstra8(f, sx, sy, tx, ty) {
       if (nx < 0 || nx >= f.W || ny < 0 || ny >= f.H || settled[ny][nx]) continue;
       const nt = f.tiles[ny][nx];
       if (nt.kind === TILE_HOLE) continue;
-      // น้ำหนักเวลาจริง: ปกติ 1.0, สะพาน 1.35, ลูกระนาด 1.75 (เลี่ยงลูกระนาดหากมีทางลัดเร็วกว่า!)
-      const stepCost = nt.kind === TILE_BUMP ? 1.75 : (isBridgeTile(nt) ? 1.35 : 1.0);
+      // น้ำหนักเวลาจริง: ปกติ 1.0, สะพาน 1.35, ลูกระนาด 1.75 + เลี่ยงช่องที่ปล่อยกล่องไปแล้วเพื่อกันชน!
+      let stepCost = nt.kind === TILE_BUMP ? 1.75 : (isBridgeTile(nt) ? 1.35 : 1.0);
+      const nextHasCube = droppedSet ? droppedSet.has(`${nx},${ny}`) : false;
+      if (nextHasCube) stepCost += 200;
+      if (curHasCube && curT.kind === TILE_DROP && curT.dropWall === d) stepCost += 500;
+      if (nextHasCube && nt.kind === TILE_DROP && nt.dropWall === ((d + 2) & 3)) stepCost += 500;
+      if (!nextHasCube && nt.kind === TILE_DROP && !(nx === tx && ny === ty)) stepCost += 2.5;
       const nd = best + stepCost;
       if (nd < dist[ny][nx]) { dist[ny][nx] = nd; parent.set(`${nx},${ny}`, [bx, by, d]); }
     }
     for (let d = 4; d < 8; d++) {
-      if (!fieldCanDiag(f, bx, by, d)) continue;
+      if (!fieldCanDiag(f, bx, by, d, droppedSet)) continue;
       const nx = bx + DX[d], ny = by + DY[d];
       if (settled[ny][nx]) continue;
       // ทางเฉียง 45° ลัดข้าม 2×2: น้ำหนัก 1.38 (เร็วกว่าวิ่งฉาก 2 ช่อง + เลี้ยว 90° เกือบ 2 เท่า!)
@@ -1292,11 +1340,12 @@ function fieldDijkstra8(f, sx, sy, tx, ty) {
   return { cost: dist[ty][tx], cells };
 }
 
-// แปลงมุมหักฉาก 90° (L-Corner / ขั้นบันได) ให้กลายเป็นมุมตัดซิกแซก 45° แบบต่อเนื่อง (ปลอดภัยห่างเส้นดำ > 44 มม.)
-function buildZigzagWaypointsForLeg(f, cells, allowAnyFlatCorner = false) {
+// แปลงมุมหักฉาก 90° (L-Corner / ขั้นบันได) ให้กลายเป็นมุมตัดซิกแซก 45° แบบต่อเนื่อง (ปลอดภัยห่างเส้นดำ > 44 มม. + ไม่ตัดผ่านกล่องที่ปล่อยแล้ว!)
+function buildZigzagWaypointsForLeg(f, cells, allowAnyFlatCorner = false, droppedSet = null) {
   if (cells.length <= 1) return cells.map(([x, y]) => ({ x, y }));
   const pts = [{ x: cells[0][0], y: cells[0][1] }];
   const BEVEL = 0.29; // ตัดมุม 87 มม. ก่อน-หลังจุดเลี้ยว -> ระยะห่างขอบเส้นดำ > 44.5 มม.
+  const hasCubeAt = (x, y) => droppedSet ? droppedSet.has(`${x},${y}`) : (f.tiles[y][x].kind === TILE_DROP);
 
   for (let i = 1; i < cells.length - 1; i++) {
     const [px, py] = cells[i - 1];
@@ -1306,16 +1355,20 @@ function buildZigzagWaypointsForLeg(f, cells, allowAnyFlatCorner = false) {
     const v2x = nx - mx, v2y = ny - my;
     const mt = f.tiles[my][mx];
 
-    // ตัดมุมซิกแซก 45° เฉพาะมุมหักฉาก 90° บนพื้นราบ (ขากลับ START ตัดมุมผ่านช่อง CP/โซนสีที่เก็บเสร็จแล้วได้ด้วย!)
+    // ตัดมุมซิกแซก 45° เฉพาะมุมหักฉาก 90° บนพื้นราบ (ห้ามตัดมุมใกล้หรือผ่านช่องที่มีกล่องที่ปล่อยแล้ว!)
     const isOrtho1 = (Math.abs(v1x) + Math.abs(v1y)) === 1;
     const isOrtho2 = (Math.abs(v2x) + Math.abs(v2y)) === 1;
     const isRightAngle = isOrtho1 && isOrtho2 && (v1x * v2x + v1y * v2y === 0);
-    const safeCornerTile = !isBridgeTile(mt) && mt.kind !== TILE_BUMP && mt.kind !== TILE_HOLE &&
-                           (allowAnyFlatCorner ? true : (mt.kind === TILE_NORMAL));
+    const cubeNearby = hasCubeAt(px, py) || hasCubeAt(mx, my) || hasCubeAt(nx, ny);
+    const safeCornerTile = !isBridgeTile(mt) && mt.kind !== TILE_BUMP && mt.kind !== TILE_HOLE && !cubeNearby &&
+                           (allowAnyFlatCorner ? (mt.kind !== TILE_DROP) : (mt.kind === TILE_NORMAL));
 
     if (isRightAngle && safeCornerTile) {
       pts.push({ x: mx - v1x * BEVEL, y: my - v1y * BEVEL });
       pts.push({ x: mx + v2x * BEVEL, y: my + v2y * BEVEL });
+    } else if (hasCubeAt(mx, my) && mt.kind === TILE_DROP && mt.dropWall >= 0 && mt.dropWall <= 3) {
+      // หากจำเป็นต้องวิ่งผ่านช่องที่มีกล่องที่ปล่อยแล้ว ให้ขยับจุดหมุนหลบแถบสีออก DROP_SAFE_BACK กันมุมหุ่นปัดกล่อง!
+      pts.push({ x: mx - DX[mt.dropWall] * DROP_SAFE_BACK, y: my - DY[mt.dropWall] * DROP_SAFE_BACK });
     } else {
       pts.push({ x: mx, y: my });
     }
@@ -1340,33 +1393,46 @@ function computeOptimalZigzagTour(f, returnToStart) {
   const nodes = [startNode, ...targets];
   const N = nodes.length;
   const pairPath = Array.from({ length: N }, () => Array(N).fill(null));
+  const emptySet = new Set();
   for (let i = 0; i < N; i++) {
     for (let j = 0; j < N; j++) {
       if (i === j) continue;
-      pairPath[i][j] = fieldDijkstra8(f, nodes[i].x, nodes[i].y, nodes[j].x, nodes[j].y);
+      pairPath[i][j] = fieldDijkstra8(f, nodes[i].x, nodes[i].y, nodes[j].x, nodes[j].y, emptySet);
     }
   }
 
-  // Exact TSP over all permutations of 1..N-1 (max 6! = 720 -> < 2 ms!)
+  // Exact TSP over all permutations of 1..N-1 (max 6! = 720 -> < 2 ms! + หลีกเลี่ยงการวิ่งทับจุดที่ปล่อยกล่องไปแล้ว!)
   const idxs = [];
   for (let i = 1; i < N; i++) idxs.push(i);
   let bestCost = Infinity;
   let bestOrder = null;
 
+  const legCrossesDropped = (leg, droppedKeys) => {
+    if (!droppedKeys.size || !leg) return 0;
+    let hits = 0;
+    for (let s = 1; s < leg.cells.length - 1; s++) {
+      if (droppedKeys.has(`${leg.cells[s][0]},${leg.cells[s][1]}`)) hits++;
+    }
+    return hits;
+  };
+
   function permute(arr, l) {
     if (l === arr.length) {
       let c = 0, prev = 0;
+      const droppedKeys = new Set();
       for (let i = 0; i < arr.length; i++) {
-        const leg = pairPath[prev][arr[i]];
+        const cur = arr[i];
+        const leg = pairPath[prev][cur];
         if (!leg) return;
-        c += leg.cost;
+        c += leg.cost + legCrossesDropped(leg, droppedKeys) * 120;
         if (c >= bestCost) return;
-        prev = arr[i];
+        if (nodes[cur].kind === 'DROP') droppedKeys.add(`${nodes[cur].x},${nodes[cur].y}`);
+        prev = cur;
       }
       if (returnToStart) {
         const back = pairPath[prev][0];
         if (!back) return;
-        c += back.cost;
+        c += back.cost + legCrossesDropped(back, droppedKeys) * 120;
       }
       if (c < bestCost) {
         bestCost = c;
@@ -1386,7 +1452,7 @@ function computeOptimalZigzagTour(f, returnToStart) {
   const fullSeq = [0, ...bestOrder];
   if (returnToStart) fullSeq.push(0);
 
-  // สร้างลำดับเหตุการณ์ + เส้นทางซิกแซกต่อเนื่องทั้งหมดสำหรับวาดบนหน้าจอและขับเคลื่อนหุ่น
+  // สร้างลำดับเหตุการณ์ + เส้นทางซิกแซกต่อเนื่องทั้งหมด (คำนวณแต่ละช่วงโดยอ้อมจุดที่ปล่อยกล่องแล้ว 100%)
   const actions = [];
   const polyline = [{ x: startNode.x, y: startNode.y }];
   let zigzagDistTiles = 0;
@@ -1394,10 +1460,11 @@ function computeOptimalZigzagTour(f, returnToStart) {
   let diagCount = 0;
   let bevelCount = 0;
   const visitedCPKeys = new Set();
+  const droppedSoFar = new Set();
 
   for (let k = 0; k < fullSeq.length - 1; k++) {
     const u = fullSeq[k], v = fullSeq[k + 1];
-    const leg = pairPath[u][v];
+    const leg = fieldDijkstra8(f, nodes[u].x, nodes[u].y, nodes[v].x, nodes[v].y, droppedSoFar) || pairPath[u][v];
     // นับระยะเทียบเท่าแบบฉาก 90° และจำนวนเส้นเฉียง 45°
     for (let i = 0; i < leg.cells.length - 1; i++) {
       const dx = Math.abs(leg.cells[i + 1][0] - leg.cells[i][0]);
@@ -1407,7 +1474,7 @@ function computeOptimalZigzagTour(f, returnToStart) {
     }
 
     const isReturnLeg = returnToStart && (k === fullSeq.length - 2);
-    const wps = buildZigzagWaypointsForLeg(f, leg.cells, isReturnLeg);
+    const wps = buildZigzagWaypointsForLeg(f, leg.cells, isReturnLeg, droppedSoFar);
     if (wps.length > leg.cells.length) bevelCount += (wps.length - leg.cells.length);
 
     for (let i = 0; i < wps.length - 1; i++) {
@@ -1428,6 +1495,7 @@ function computeOptimalZigzagTour(f, returnToStart) {
       }
     } else if (dest.kind === 'DROP') {
       actions.push({ kind: 'DROP_AT', x: dest.x, y: dest.y, color: dest.color, dropWall: dest.dropWall });
+      droppedSoFar.add(`${dest.x},${dest.y}`);
     }
   }
   actions.push({ kind: 'RAISE_FLAG_OPT' });
@@ -1483,6 +1551,9 @@ const sim = {
   // Counters & Clock
   matchSec: 0,
   retryCount: 0,
+  lockedRetryDropMask: 0,
+  cubeCollisions: 0,
+  lastCubeKnockMsg: '',
   steps: 0,
   fastSteps: 0,
   holeAvoids: 0,
@@ -1552,6 +1623,9 @@ function resetRobotFresh(keepLog = false) {
   sim.cliffSaves = 0;
   sim.matchSec = 0;
   sim.retryCount = 0;
+  sim.lockedRetryDropMask = 0;
+  sim.cubeCollisions = 0;
+  sim.lastCubeKnockMsg = '';
   sim.steps = 0;
   sim.fastSteps = 0;
   sim.holeAvoids = 0;
@@ -1578,6 +1652,9 @@ function resetRobotFresh(keepLog = false) {
 function triggerRetryResume() {
   if (planner.flagRaised) return;
   sim.retryCount++;
+  // กติกา สพฐ. ข้อ 5-6: ล็อกคะแนนถุงยังชีพที่ปล่อยถูกต้องแล้วไว้ก่อน Retry!
+  recomputeHighDropScores(true);
+  sim.lockedRetryDropMask |= planner.droppedMask;
   planner.resetPoseForRetry();
   sim.loggedReturnStart = false;
   sim.returnZigzagPoly = null;
@@ -1631,6 +1708,160 @@ function sampleBridgeOrBump(rx, ry, dx, dy) {
   return { rz: 0, pitchDeg: 0, isBump: false };
 }
 
+// ============================================================================
+//  SUPPLY CUBE COLLISION PHYSICS & LIVE DROP-BAND SCORE REVOCATION ENGINE
+// ============================================================================
+function getDropBandRect(gx, gy, dropWall) {
+  if (dropWall === DIR_N) return { x0: gx - 0.48, x1: gx + 0.48, y0: gy + 0.5 - DROP_BAND_DEPTH, y1: gy + 0.5 };
+  if (dropWall === DIR_S) return { x0: gx - 0.48, x1: gx + 0.48, y0: gy - 0.5, y1: gy - 0.5 + DROP_BAND_DEPTH };
+  if (dropWall === DIR_E) return { x0: gx + 0.5 - DROP_BAND_DEPTH, x1: gx + 0.5, y0: gy - 0.48, y1: gy + 0.48 };
+  return { x0: gx - 0.5, x1: gx - 0.5 + DROP_BAND_DEPTH, y0: gy - 0.48, y1: gy + 0.48 }; // DIR_W
+}
+
+function cubeOverlapsHighDropBand(cube, gx, gy, tile) {
+  if (cube.offArena) return false;
+  if (!tile || tile.kind !== TILE_DROP || tile.dropColor !== cube.color) return false;
+  // ต้องอยู่ระดับความสูงเดียวกัน (เช่น ถ้าชนตกจากสะพานสูง 5 ซม. ลงพื้นล่าง ไม่นับคะแนนบนสะพาน!)
+  if (Math.abs((cube.z || 0) - tileElevationZ(tile)) > 0.12) return false;
+  const r = getDropBandRect(gx, gy, tile.dropWall);
+  // กติกา สพฐ.: ส่วนใดส่วนหนึ่งของกล่อง (20×20 มม.) สัมผัส/ทับอยู่ในแถบสี 100 มม. ที่ตรงสี จึงนับคะแนน!
+  return (cube.x + CUBE_HALF_TILE >= r.x0) && (cube.x - CUBE_HALF_TILE <= r.x1) &&
+         (cube.y + CUBE_HALF_TILE >= r.y0) && (cube.y - CUBE_HALF_TILE <= r.y1);
+}
+
+function hasDroppedCubeOnTile(gx, gy) {
+  for (const cube of field.droppedOnField) {
+    if (cube.offArena) continue;
+    if (Math.round(cube.x) === gx && Math.round(cube.y) === gy) return true;
+  }
+  return false;
+}
+
+function getSafeTilePivot(wx, wy) {
+  const t = field.tiles[wy][wx];
+  if (t && t.kind === TILE_DROP && t.dropWall >= 0 && t.dropWall <= 3 && hasDroppedCubeOnTile(wx, wy)) {
+    return {
+      x: wx - DX[t.dropWall] * DROP_SAFE_BACK,
+      y: wy - DY[t.dropWall] * DROP_SAFE_BACK
+    };
+  }
+  return { x: wx, y: wy };
+}
+
+function recomputeHighDropScores(silent = false) {
+  const prevMask = planner.droppedMask;
+  let nextMask = sim.lockedRetryDropMask || 0;
+
+  for (const cube of field.droppedOnField) {
+    let matched = false;
+    if (!cube.offArena) {
+      for (let y = 0; y < field.H && !matched; y++) {
+        for (let x = 0; x < field.W; x++) {
+          const tile = field.tiles[y][x];
+          if (tile.kind === TILE_DROP && tile.dropColor === cube.color && cubeOverlapsHighDropBand(cube, x, y, tile)) {
+            matched = true;
+            cube.tileX = x;
+            cube.tileY = y;
+            break;
+          }
+        }
+      }
+    }
+    cube.valid = matched;
+    if (matched) nextMask |= (1 << cube.color);
+  }
+
+  if (!silent) {
+    for (let c = 0; c < 4; c++) {
+      const bit = 1 << c;
+      if ((prevMask & bit) && !(nextMask & bit)) {
+        const col = DROP_COLORS[c];
+        const knockedCube = field.droppedOnField.find(k => k.color === c && !k.valid);
+        sim.lastCubeKnockMsg = `หุ่นชนถุงยังชีพสี${col.thai}หลุดออกจากแถบสี! ไม่นับคะแนนจุดนี้ (-15 คะแนน)`;
+        if (planner.flagRaised) planner.flagRaised = false;
+        if (knockedCube) addPopup(knockedCube.x, knockedCube.y, `💥 ชนสี${col.thai}ออก -15!`, '#ef4444');
+        addLog(`💥 ${sim.lastCubeKnockMsg}`, 'danger');
+        setBanner(`💥 ${sim.lastCubeKnockMsg}`);
+      }
+    }
+  }
+  planner.droppedMask = nextMask;
+}
+
+function resolveHighCubeCollisions() {
+  if (!field || !field.droppedOnField.length) return;
+  const yawRad = sim.yawDeg * Math.PI / 180;
+  const cosY = Math.cos(yawRad), sinY = Math.sin(yawRad);
+  const ex = ROBOT_HALF_W_TILE + CUBE_HALF_TILE; // 0.300 tile (90.0 mm lateral)
+  const ey = ROBOT_HALF_L_TILE + CUBE_HALF_TILE; // 0.339 tile (101.7 mm longitudinal)
+  let movedAny = false;
+
+  for (const cube of field.droppedOnField) {
+    if (cube.offArena) continue;
+    // แยกระดับความสูง (เช่น หุ่นอยู่บนสะพานสูง 5 ซม. ไม่ชนกล่องบนพื้นล่าง)
+    if (Math.abs((cube.z || 0) - sim.rz) > 0.14) continue;
+
+    // แปลงพิกัดกล่องเข้าสู่ระบบแกนท้องถิ่นของหุ่น (lx=ขวา, ly=หน้า)
+    const dx = cube.x - sim.rx;
+    const dy = cube.y - sim.ry;
+    const lx =  dx * cosY - dy * sinY;
+    const ly =  dx * sinY + dy * cosY;
+
+    if (Math.abs(lx) < ex && Math.abs(ly) < ey) {
+      const penX = ex - Math.abs(lx);
+      const penY = ey - Math.abs(ly);
+      let nlx = lx, nly = ly;
+      const pushPad = 0.008; // ~2.4 mm separation margin
+      if (penX < penY) {
+        nlx = (lx >= 0 ? 1 : -1) * (ex + pushPad);
+      } else {
+        nly = (ly >= 0 ? 1 : -1) * (ey + pushPad);
+      }
+      cube.x = sim.rx + nlx * cosY + nly * sinY;
+      cube.y = sim.ry - nlx * sinY + nly * cosY;
+      cube.pushed = true;
+      sim.cubeCollisions++;
+      movedAny = true;
+
+      // สนาม สพฐ. ไม่มีกำแพงกั้นจริง — หากถูกดันเลยขอบสนาม ถือว่าหลุดตกขอบสนาม!
+      if (cube.x < -0.52 || cube.x > field.W - 0.48 || cube.y < -0.52 || cube.y > field.H - 0.48) {
+        cube.offArena = true;
+        cube.z = 0.01;
+      } else {
+        const cgx = Math.max(0, Math.min(field.W - 1, Math.round(cube.x)));
+        const cgy = Math.max(0, Math.min(field.H - 1, Math.round(cube.y)));
+        const surf = sampleBridgeOrBump(cube.x, cube.y, 1, 0);
+        cube.z = (isBridgeTile(field.tiles[cgy][cgx]) ? surf.rz : 0) + 0.01;
+      }
+    }
+  }
+
+  // แยกกล่องที่ถูกดันมาซ้อนทับกันเอง
+  const minD = CUBE_HALF_TILE * 2;
+  for (let i = 0; i < field.droppedOnField.length; i++) {
+    const a = field.droppedOnField[i];
+    if (a.offArena) continue;
+    for (let j = i + 1; j < field.droppedOnField.length; j++) {
+      const b = field.droppedOnField[j];
+      if (b.offArena) continue;
+      if (Math.abs((a.z || 0) - (b.z || 0)) > 0.12) continue;
+      const ddx = b.x - a.x, ddy = b.y - a.y;
+      const dist = Math.hypot(ddx, ddy);
+      if (dist > 1e-4 && dist < minD) {
+        const push = (minD - dist) * 0.5;
+        const nx = ddx / dist, ny = ddy / dist;
+        a.x -= nx * push; a.y -= ny * push;
+        b.x += nx * push; b.y += ny * push;
+        movedAny = true;
+      }
+    }
+  }
+
+  if (movedAny) {
+    recomputeHighDropScores(false);
+  }
+}
+
 function scheduleNextOptAction() {
   if (!sim.optTour || sim.optIdx >= sim.optTour.actions.length) return;
   const item = sim.optTour.actions[sim.optIdx];
@@ -1669,36 +1900,43 @@ function scheduleNextOptAction() {
     sim.act = { kind: 'RAISE_FLAG', t: 0, dur: 0.9 };
     const atStartMsg = (Math.round(sim.rx) === field.startX && Math.round(sim.ry) === field.startY)
       ? 'กลับถึง START แล้ว — ' : '';
+    const liveSc = planner.getScore() + 10;
     setBanner(`🚩⚡ ${atStartMsg}ยกธงจบภารกิจด้วยเส้นทางซิกแซกเร็วที่สุด!`);
-    addLog(`🚩⚡ ภารกิจเส้นทางเร็วที่สุดสำเร็จ (+10 โบนัส = 100/100 คะแนน)!`, 'win');
+    addLog(`🚩⚡ ยกธงจบภารกิจเส้นทางเร็วที่สุด (+10 โบนัส = ${liveSc}/100 คะแนน)!`, liveSc >= 100 ? 'win' : 'warn');
     return;
   }
 
   if (item.kind === 'ZIGZAG_SEG') {
-    const dx = item.x1 - item.x0, dy = item.y1 - item.y0;
+    const dx = item.x1 - sim.rx, dy = item.y1 - sim.ry;
     const segYaw = wrapDeg(Math.atan2(dx, dy) * 180 / Math.PI);
     const optYawErr = wrapDeg(segYaw - sim.yawDeg);
-    // ถ้าต้องหักเลี้ยว >75° (เช่น เลี้ยวขวา 90° บนยอดสะพานตัว L) ให้หมุนตัวนิ่งก่อนวิ่งต่อเพื่อไม่ให้ไถลตกสะพาน!
-    if (Math.abs(optYawErr) > 75) {
+    const curGx = Math.max(0, Math.min(field.W - 1, Math.round(sim.rx)));
+    const curGy = Math.max(0, Math.min(field.H - 1, Math.round(sim.ry)));
+    const onDroppedTile = hasDroppedCubeOnTile(curGx, curGy);
+    // ถ้าต้องหักเลี้ยว >75° (หรือ >20° ขณะอยู่ในช่องที่เพิ่งปล่อยกล่อง!) ให้หมุนตัวนิ่ง ณ จุดถอยเคลียร์ก่อนออกตัวเพื่อกันมุมหุ่นปัดกล่อง!
+    if (Math.abs(optYawErr) > (onDroppedTile ? 20 : 75)) {
       sim.act = {
         kind: 'TURN', t: 0, dur: Math.abs(optYawErr) > 130 ? 0.42 : 0.28,
         fromYaw: sim.yawDeg, deltaYaw: optYawErr,
         targetDir: planner.curDir, targetYawOverride: segYaw
       };
-      setBanner(`⚡ หมุนเลี้ยวบนสะพาน/จุดเปลี่ยนทิศ → ${segYaw.toFixed(0)}°`);
+      setBanner(onDroppedTile
+        ? `⚡ หมุนเคลียร์ออกจากจุดปล่อยกล่อง → ${segYaw.toFixed(0)}°`
+        : `⚡ หมุนเลี้ยวบนสะพาน/จุดเปลี่ยนทิศ → ${segYaw.toFixed(0)}°`);
       return;
     }
     sim.optIdx++;
-    const gxMid = Math.max(0, Math.min(field.W - 1, Math.round((item.x0 + item.x1) * 0.5)));
-    const gyMid = Math.max(0, Math.min(field.H - 1, Math.round((item.y0 + item.y1) * 0.5)));
+    const gxMid = Math.max(0, Math.min(field.W - 1, Math.round((sim.rx + item.x1) * 0.5)));
+    const gyMid = Math.max(0, Math.min(field.H - 1, Math.round((sim.ry + item.y1) * 0.5)));
     const midTile = field.tiles[gyMid][gxMid];
     // ความเร็วสูงต่อเนื่องบนทางตรงและซิกแซก 45° (ชะลอเฉพาะบนลูกระนาด/สะพาน)
     const tilesPerSec = midTile.kind === TILE_BUMP ? 1.05 : (isBridgeTile(midTile) ? 1.55 : 2.35);
-    const dur = Math.max(0.08, item.len / tilesPerSec);
+    const realLen = Math.hypot(dx, dy);
+    const dur = Math.max(0.08, realLen / tilesPerSec);
     sim.act = {
       kind: 'ZIGZAG_SEG',
       t: 0, dur,
-      x0: item.x0, y0: item.y0, x1: item.x1, y1: item.y1,
+      x0: sim.rx, y0: sim.ry, x1: item.x1, y1: item.y1,
       fromYaw: sim.yawDeg, targetYaw: segYaw
     };
     const isDiagSeg = Math.abs(dx) > 0.05 && Math.abs(dy) > 0.05;
@@ -1719,11 +1957,14 @@ function scheduleNextAction() {
   if (sim.returnZigzagQueue) {
     if (sim.returnZigzagIdx < sim.returnZigzagQueue.length) {
       const seg = sim.returnZigzagQueue[sim.returnZigzagIdx];
-      const dx = seg.x1 - seg.x0, dy = seg.y1 - seg.y0;
+      const dx = seg.x1 - sim.rx, dy = seg.y1 - sim.ry;
       const segYaw = wrapDeg(Math.atan2(dx, dy) * 180 / Math.PI);
       const initYawErr = wrapDeg(segYaw - sim.yawDeg);
-      // ถ้าหุ่นเพิ่งจอดหันหน้าเข้าผนัง (>75°) ให้หมุนหัวเข้าหาแนวออกตัวก่อน แล้วค่อยซัดซิกแซกต่อเนื่องยาวถึง START!
-      if (Math.abs(initYawErr) > 75) {
+      const curGx = Math.max(0, Math.min(field.W - 1, Math.round(sim.rx)));
+      const curGy = Math.max(0, Math.min(field.H - 1, Math.round(sim.ry)));
+      const onDroppedTile = hasDroppedCubeOnTile(curGx, curGy);
+      // ถ้าหุ่นเพิ่งจอดหันหน้าเข้าผนัง (>75°) หรืออยู่ในช่องปล่อยกล่อง (>20°) ให้หมุนหัวเข้าหาแนวออกตัวก่อน!
+      if (Math.abs(initYawErr) > (onDroppedTile ? 20 : 75)) {
         sim.act = {
           kind: 'TURN',
           t: 0,
@@ -1737,15 +1978,16 @@ function scheduleNextAction() {
         return;
       }
       sim.returnZigzagIdx++;
-      const gxMid = Math.max(0, Math.min(field.W - 1, Math.round((seg.x0 + seg.x1) * 0.5)));
-      const gyMid = Math.max(0, Math.min(field.H - 1, Math.round((seg.y0 + seg.y1) * 0.5)));
+      const gxMid = Math.max(0, Math.min(field.W - 1, Math.round((sim.rx + seg.x1) * 0.5)));
+      const gyMid = Math.max(0, Math.min(field.H - 1, Math.round((sim.ry + seg.y1) * 0.5)));
       const midTile = field.tiles[gyMid][gxMid];
       const tilesPerSec = midTile.kind === TILE_BUMP ? 1.05 : (isBridgeTile(midTile) ? 1.55 : 2.35);
-      const dur = Math.max(0.08, seg.len / tilesPerSec);
+      const realLen = Math.hypot(dx, dy);
+      const dur = Math.max(0.08, realLen / tilesPerSec);
       sim.act = {
         kind: 'ZIGZAG_SEG',
         t: 0, dur,
-        x0: seg.x0, y0: seg.y0, x1: seg.x1, y1: seg.y1,
+        x0: sim.rx, y0: sim.ry, x1: seg.x1, y1: seg.y1,
         fromYaw: sim.yawDeg, targetYaw: segYaw
       };
       const isDiagSeg = Math.abs(dx) > 0.05 && Math.abs(dy) > 0.05;
@@ -1768,10 +2010,11 @@ function scheduleNextAction() {
 
   if (decision.returningHome && !sim.loggedReturnStart) {
     sim.loggedReturnStart = true;
-    // แปลงเส้นทางกลับ START ทั้งหมดจากแผนที่ที่สำรวจแล้วให้เป็น "เส้นซิกแซก 45° ต่อเนื่อง" ทันที!
+    // แปลงเส้นทางกลับ START ทั้งหมดจากแผนที่ที่สำรวจแล้วให้เป็น "เส้นซิกแซก 45° ต่อเนื่อง" (ไม่ตัดมุมทับกล่องที่ปล่อยแล้ว!)
     const rawCells = planner.getRemainingBFSWorldCoords(field.startX, field.startY);
     if (rawCells.length > 1) {
-      const wps = buildZigzagWaypointsForLeg(field, rawCells, true);
+      const droppedSet = new Set(field.droppedOnField.filter(c => !c.offArena).map(c => `${Math.round(c.x)},${Math.round(c.y)}`));
+      const wps = buildZigzagWaypointsForLeg(field, rawCells, true, droppedSet);
       const segs = [];
       let cuts = 0;
       for (let i = 0; i < wps.length - 1; i++) {
@@ -1825,6 +2068,7 @@ function scheduleNextAction() {
   // Already facing decision.dir -> inspect real field ahead!
   const wx = Math.round(sim.rx);
   const wy = Math.round(sim.ry);
+  const piv = getSafeTilePivot(wx, wy);
   const d = decision.dir;
 
   // Case 0: 45° Diagonal / Zigzag shortcut across verified 2x2 open white block!
@@ -1833,7 +2077,7 @@ function scheduleNextAction() {
     sim.act = {
       kind: 'MOVE_CELL',
       t: 0, dur: 0.56,
-      sx: wx, sy: wy, ex: nx, ey: ny,
+      sx: wx, sy: wy, fromX: sim.rx, fromY: sim.ry, ex: nx, ey: ny,
       dir: d, fast: true, isBump: false, isDiag: true
     };
     setBanner(`⚡↗ ลัดเฉียงซิกแซก 45° (${DIR_NAME[d]}) → (${nx},${ny}) (424 มม. แทน 600 มม.!)`);
@@ -1850,7 +2094,7 @@ function scheduleNextAction() {
     sim.act = {
       kind: 'PROBE_WALL',
       t: 0, dur: 0.62,
-      sx: wx, sy: wy, dir: d,
+      sx: wx, sy: wy, baseX: piv.x, baseY: piv.y, dir: d,
       dropColor: hitsDropBand ? curTile.dropColor : -1
     };
     setBanner(`โพรบขอบเส้นดำทิศ ${DIR_NAME[d]} → ปรับตรง (<0.9วิ) + รีเซ็ต Gyro Drift`);
@@ -1863,7 +2107,7 @@ function scheduleNextAction() {
     sim.act = {
       kind: 'PROBE_WALL',
       t: 0, dur: 0.58,
-      sx: wx, sy: wy, dir: d,
+      sx: wx, sy: wy, baseX: piv.x, baseY: piv.y, dir: d,
       dropColor: -1,
       isBridgeSideBlock: true
     };
@@ -1874,7 +2118,7 @@ function scheduleNextAction() {
     sim.act = {
       kind: 'AVOID_CLIFF',
       t: 0, dur: 0.88,
-      sx: wx, sy: wy, ex: nx, ey: ny,
+      sx: wx, sy: wy, baseX: piv.x, baseY: piv.y, ex: nx, ey: ny,
       z0: tileElevationZ(field.tiles[wy][wx]),
       dir: d,
       fromRampDrop: false
@@ -1890,7 +2134,7 @@ function scheduleNextAction() {
     sim.act = {
       kind: 'AVOID_HOLE',
       t: 0, dur: 0.72,
-      sx: wx, sy: wy, dir: d
+      sx: wx, sy: wy, baseX: piv.x, baseY: piv.y, dir: d
     };
     setBanner(`⚠️ ตรวจพบหลุมดำด้านหน้า! หยุดและถอยทันที (ตัวหุ่นเข้า < 15%)`);
     return;
@@ -1945,7 +2189,7 @@ function scheduleNextAction() {
     sim.act = {
       kind: 'CROSS_BRIDGE',
       t: 0, dur: 1.35,
-      sx: wx, sy: wy, ex: tx, ey: ty,
+      sx: wx, sy: wy, fromX: sim.rx, fromY: sim.ry, ex: tx, ey: ty,
       z0, z1, dir: d, cellsMoved: moved
     };
     const climbing = z1 > z0;
@@ -1961,10 +2205,11 @@ function scheduleNextAction() {
   // Case 4: Normal open cell (or Speed Bumps / CP / Drop Zone)
   const isBump = nextTile.kind === TILE_BUMP;
   const dur = isBump ? 1.15 : (decision.fast ? 0.44 : 0.72);
+  const destPiv = getSafeTilePivot(nx, ny);
   sim.act = {
     kind: 'MOVE_CELL',
     t: 0, dur,
-    sx: wx, sy: wy, ex: nx, ey: ny,
+    sx: wx, sy: wy, fromX: sim.rx, fromY: sim.ry, ex: nx, ey: ny, toX: destPiv.x, toY: destPiv.y,
     dir: d, fast: decision.fast, isBump
   };
   if (decision.returningHome) {
@@ -2079,12 +2324,12 @@ function updateSimulation(dtReal) {
       off = (1 - (p - 0.66) / 0.34) * 0.21;
       sim.wheelPhase -= dt * 8;
     }
-    sim.rx = a.sx + DX[a.dir] * off;
-    sim.ry = a.sy + DY[a.dir] * off;
+    sim.rx = (a.baseX ?? a.sx) + DX[a.dir] * off;
+    sim.ry = (a.baseY ?? a.sy) + DY[a.dir] * off;
     sim.rz = tileElevationZ(field.tiles[a.sy][a.sx]);
 
     if (p >= 1) {
-      sim.rx = a.sx; sim.ry = a.sy;
+      sim.rx = a.baseX ?? a.sx; sim.ry = a.baseY ?? a.sy;
       planner.recordWall(a.dir);
       if (a.isBridgeSideBlock) {
         addPopup(a.sx + DX[a.dir] * 0.45, a.sy + DY[a.dir] * 0.45, 'ขึ้นด้านข้างไม่ได้!', '#f59e0b');
@@ -2133,24 +2378,25 @@ function updateSimulation(dtReal) {
       }
     } else {
       // อยู่บนพื้นสะพานสูง 5 ซม.: เดินหน้าแค่ 0.24 ช่อง (แถบ IR หน้ายื่นพ้นขอบเหว ล้อยังอยู่บนสะพานเต็มตัว!)
+      const bx0 = a.baseX ?? a.sx, by0 = a.baseY ?? a.sy;
       if (p < 0.40) {
         const u = p / 0.40;
         const off = u * 0.24;
-        sim.rx = a.sx + DX[a.dir] * off;
-        sim.ry = a.sy + DY[a.dir] * off;
+        sim.rx = bx0 + DX[a.dir] * off;
+        sim.ry = by0 + DY[a.dir] * off;
         sim.rz = a.z0;
         sim.wheelPhase += dt * 8;
         if (u > 0.55) cliffDepth = (u - 0.55) / 0.45;
       } else if (p < 0.58) {
-        sim.rx = a.sx + DX[a.dir] * 0.24;
-        sim.ry = a.sy + DY[a.dir] * 0.24;
+        sim.rx = bx0 + DX[a.dir] * 0.24;
+        sim.ry = by0 + DY[a.dir] * 0.24;
         sim.rz = a.z0;
         cliffDepth = 1.0;
       } else {
         const u = 1 - (p - 0.58) / 0.42;
         const off = u * 0.24;
-        sim.rx = a.sx + DX[a.dir] * off;
-        sim.ry = a.sy + DY[a.dir] * off;
+        sim.rx = bx0 + DX[a.dir] * off;
+        sim.ry = by0 + DY[a.dir] * off;
         sim.rz = a.z0;
         sim.wheelPhase -= dt * 10;
         if (u > 0.72) cliffDepth = (u - 0.72) / 0.28;
@@ -2167,7 +2413,7 @@ function updateSimulation(dtReal) {
     }
 
     if (p >= 1) {
-      sim.rx = a.sx; sim.ry = a.sy;
+      sim.rx = a.baseX ?? a.sx; sim.ry = a.baseY ?? a.sy;
       sim.rz = tileElevationZ(field.tiles[a.sy][a.sx]);
       sim.pitchDeg = 0;
       sim.cliffSaves++;
@@ -2195,12 +2441,12 @@ function updateSimulation(dtReal) {
         sim.irAdc   = [680, 680, 680, 680, 3450, 3450];
       }
     }
-    sim.rx = a.sx + DX[a.dir] * off;
-    sim.ry = a.sy + DY[a.dir] * off;
+    sim.rx = (a.baseX ?? a.sx) + DX[a.dir] * off;
+    sim.ry = (a.baseY ?? a.sy) + DY[a.dir] * off;
     sim.rz = tileElevationZ(field.tiles[a.sy][a.sx]);
 
     if (p >= 1) {
-      sim.rx = a.sx; sim.ry = a.sy;
+      sim.rx = a.baseX ?? a.sx; sim.ry = a.baseY ?? a.sy;
       sim.holeAvoids++;
       planner.recordBlackHoleAhead(a.dir);
       addPopup(a.sx + DX[a.dir], a.sy + DY[a.dir], 'หลุมดำ! เลี่ยงแล้ว', '#ef4444');
@@ -2210,8 +2456,12 @@ function updateSimulation(dtReal) {
     }
   } else if (a.kind === 'MOVE_CELL') {
     const ease = p;
-    sim.rx = a.sx + (a.ex - a.sx) * ease;
-    sim.ry = a.sy + (a.ey - a.sy) * ease;
+    const fx0 = a.fromX ?? a.sx;
+    const fy0 = a.fromY ?? a.sy;
+    const tx1 = a.toX ?? a.ex;
+    const ty1 = a.toY ?? a.ey;
+    sim.rx = fx0 + (tx1 - fx0) * ease;
+    sim.ry = fy0 + (ty1 - fy0) * ease;
     sim.wheelPhase += dt * (a.fast ? 16 : 11);
     const baseMoveZ = tileElevationZ(field.tiles[a.sy][a.sx]);
     if (a.isBump && p > 0.2 && p < 0.85) {
@@ -2224,7 +2474,7 @@ function updateSimulation(dtReal) {
     }
 
     if (p >= 1) {
-      sim.rx = a.ex; sim.ry = a.ey;
+      sim.rx = tx1; sim.ry = ty1;
       sim.rz = tileElevationZ(field.tiles[a.ey][a.ex]);
       sim.pitchDeg = 0;
       sim.steps++;
@@ -2266,8 +2516,9 @@ function updateSimulation(dtReal) {
       if (sim.stepOnce) sim.stepOnce = false;
     }
   } else if (a.kind === 'CROSS_BRIDGE') {
-    sim.rx = a.sx + (a.ex - a.sx) * p;
-    sim.ry = a.sy + (a.ey - a.sy) * p;
+    const bx0 = a.fromX ?? a.sx, by0 = a.fromY ?? a.sy;
+    sim.rx = bx0 + (a.ex - bx0) * p;
+    sim.ry = by0 + (a.ey - by0) * p;
     sim.wheelPhase += dt * 13;
     const rampGx = Math.max(0, Math.min(field.W - 1, Math.round(sim.rx)));
     const rampGy = Math.max(0, Math.min(field.H - 1, Math.round(sim.ry)));
@@ -2312,44 +2563,59 @@ function updateSimulation(dtReal) {
   } else if (a.kind === 'DROP_CUBE') {
     const baseZ = tileElevationZ(field.tiles[a.sy][a.sx]);
     sim.rz = baseZ;
+    // 0..0.25: ขยับหน้าช้าๆ (+0.075 = 22.5 มม., กันชนห่างกล่องที่ 0.425 กว่า 3 มม.)
+    // 0.25..0.60: เปิดเซอร์โวปล่อยกล่องลงแถบสี 100 มม. ที่ระยะ 0.425 (127.5 มม.)
+    // 0.60..1.00: ถอยตรงเลยกึ่งกลางช่อง (-DROP_SAFE_BACK = -19.5 มม.) เพื่อให้ระยะห่างกล่อง 147 มม. > รัศมีมุมหมุน 135.8 มม.!
     let off = 0;
-    if (p < 0.28) {
-      off = (p / 0.28) * 0.15;
+    const approachOff = 0.075;
+    if (p < 0.25) {
+      off = (p / 0.25) * approachOff;
       sim.servoOpenColor = -1;
-    } else if (p < 0.72) {
-      off = 0.15;
+    } else if (p < 0.60) {
+      off = approachOff;
       sim.servoOpenColor = a.color;
-      const dropP = (p - 0.28) / 0.44;
+      const dropP = (p - 0.25) / 0.35;
       sim.fallingCube = {
-        x: a.sx + DX[a.dir] * 0.34,
-        y: a.sy + DY[a.dir] * 0.34,
+        x: a.sx + DX[a.dir] * DROP_CUBE_OFFSET,
+        y: a.sy + DY[a.dir] * DROP_CUBE_OFFSET,
         z: baseZ + Math.max(0.02, (1 - dropP) * 0.18),
         color: a.color
       };
     } else {
-      off = (1 - (p - 0.72) / 0.28) * 0.15;
+      const backP = (p - 0.60) / 0.40;
+      off = approachOff + (-DROP_SAFE_BACK - approachOff) * backP;
       sim.servoOpenColor = -1;
       sim.fallingCube = null;
     }
     sim.rx = a.sx + DX[a.dir] * off;
     sim.ry = a.sy + DY[a.dir] * off;
-    sim.rz = tileElevationZ(field.tiles[a.sy][a.sx]);
+    sim.rz = baseZ;
 
     if (p >= 1) {
-      sim.rx = a.sx; sim.ry = a.sy; sim.rz = baseZ;
+      sim.rx = a.sx - DX[a.dir] * DROP_SAFE_BACK;
+      sim.ry = a.sy - DY[a.dir] * DROP_SAFE_BACK;
+      sim.rz = baseZ;
       sim.servoOpenColor = -1;
       sim.fallingCube = null;
       if (sim.ammo[a.color] > 0) sim.ammo[a.color]--;
       field.droppedOnField.push({
-        x: a.sx + DX[a.dir] * 0.34,
-        y: a.sy + DY[a.dir] * 0.34,
+        x: a.sx + DX[a.dir] * DROP_CUBE_OFFSET,
+        y: a.sy + DY[a.dir] * DROP_CUBE_OFFSET,
         z: baseZ + 0.01,
-        color: a.color
+        color: a.color,
+        valid: true,
+        pushed: false,
+        offArena: false
       });
-      planner.markDropped(a.color);
+      // หากด้านแถบสีมีผนังขอบดำจริง -> บันทึกผนังทันที และทำเครื่องหมายป้องกันไม่ให้หุ่นเดินโพรบชนกล่องที่เพิ่งปล่อย!
+      if ((field.walls[a.sy][a.sx] & (1 << a.dir)) !== 0) {
+        planner.recordWall(a.dir);
+      }
+      planner.markDropped(a.color, a.dir);
+      recomputeHighDropScores(true);
       const colInfo = DROP_COLORS[a.color];
       addPopup(a.sx, a.ey ?? a.sy, `ปล่อยสี${colInfo.thai} +15`, colInfo.hex);
-      addLog(`📦 ปล่อยถุงยังชีพสี${colInfo.thai} (${colInfo.name}) ที่ (${a.sx},${a.sy}) สำเร็จ (+15 คะแนน)`, 'good');
+      addLog(`📦 ปล่อยถุงยังชีพสี${colInfo.thai} (${colInfo.name}) ที่ (${a.sx},${a.sy}) สำเร็จ + ถอยเคลียร์มุมตัวหุ่น (+15 คะแนน)`, 'good');
       sim.act = null;
       if (sim.stepOnce) sim.stepOnce = false;
     }
@@ -2357,17 +2623,31 @@ function updateSimulation(dtReal) {
     sim.flagProgress = p;
     if (p >= 1) {
       sim.flagProgress = 1;
+      recomputeHighDropScores(true);
       planner.flagRaised = true;
       sim.running = false;
       sim.stepOnce = false;
       sim.act = null;
+      const finalScore = planner.getScore();
+      const knockedCnt = field.droppedOnField.filter(c => !c.valid).length;
       document.getElementById('btnPlayPause').textContent = '▶ เริ่มภารกิจ';
-      setBanner(`🏆 ภารกิจสมบูรณ์ 100 / 100 คะแนน — เวลา ${sim.matchSec.toFixed(1)} วินาที!`);
+      setBanner(finalScore >= 100
+        ? `🏆 ภารกิจสมบูรณ์ ${finalScore} / 100 คะแนน — เวลา ${sim.matchSec.toFixed(1)} วินาที!`
+        : `⚠️ จบภารกิจ ${finalScore} / 100 คะแนน (กล่องถูกชนหลุดโซน ${knockedCnt} ชิ้น)`);
+      const vSub = document.querySelector('#victoryOverlay p.text-sm');
+      if (vSub) {
+        vSub.textContent = finalScore >= 100
+          ? `ยกธงจบภารกิจสำเร็จ — ${finalScore} / 100 คะแนน`
+          : `ยกธงจบภารกิจ — ${finalScore} / 100 คะแนน (ถูกชนหลุดโซน ${knockedCnt} กล่อง)`;
+      }
       document.getElementById('victoryStats').textContent =
-        `เวลาทั้งหมด ${sim.matchSec.toFixed(1)} วินาที | ก้าวเดิน ${sim.steps} ช่อง (Fast BFS ${sim.fastSteps}) | Retry ${sim.retryCount} ครั้ง`;
+        `เวลาทั้งหมด ${sim.matchSec.toFixed(1)} วินาที | ก้าวเดิน ${sim.steps} ช่อง (Fast BFS ${sim.fastSteps}) | ชนกล่อง ${sim.cubeCollisions} ครั้ง | Retry ${sim.retryCount} ครั้ง`;
       document.getElementById('victoryOverlay').classList.remove('hidden');
     }
   }
+
+  // ตรวจฟิสิกส์การชนระหว่างตัวหุ่น (183.4×160 มม.) กับถุงยังชีพที่ปล่อยไว้ทุกเฟรม! (ชนหลุดแถบสี = หักคะแนนทันที!)
+  resolveHighCubeCollisions();
 
   updateSensorReadout();
   updateTelemetryUI();
@@ -2422,10 +2702,15 @@ function updateTelemetryUI() {
     const box = document.getElementById(`bay${k}`);
     const stat = document.getElementById(`bay${k}Stat`);
     const done = (planner.droppedMask & (1 << idx)) !== 0;
+    const knocked = !done && field.droppedOnField.some(c => c.color === idx && !c.valid);
     if (done) {
       box.className = 'p-2 rounded-lg border-2 border-emerald-500 bg-emerald-500/10';
       stat.className = 'text-xs font-bold text-emerald-500';
       stat.textContent = `✓ +15 (${sim.ammo[idx]})`;
+    } else if (knocked) {
+      box.className = 'p-2 rounded-lg border-2 border-rose-500 bg-rose-500/15';
+      stat.className = 'text-xs font-bold text-rose-500';
+      stat.textContent = `💥 หลุดโซน (0)`;
     } else {
       box.className = 'p-2 rounded-lg border border-[var(--border)] bg-[var(--background)]';
       stat.className = 'text-xs text-[var(--muted-foreground)]';
@@ -2954,10 +3239,24 @@ function drawScene3D(w, h) {
     }
   }
 
-  // 4. Dropped Supply Cubes on Field (3D Cubes — รองรับวางบนพื้นเรียบยอดสะพานที่ z=0.25!)
+  // 4. Dropped Supply Cubes on Field (3D Cubes — แสดงสถานะกล่องถูกชนออกนอกแถบสีด้วยกรอบแดง + ✕!)
   for (const cube of field.droppedOnField) {
     const col = DROP_COLORS[cube.color];
-    drawIsoBox(proj, cube.x, cube.y, cube.z || 0.01, 0.14, 0.14, 0.14, 0, 0, col.light, col.hex, col.hex, '#111827');
+    const invalid = cube.valid === false || cube.offArena;
+    const strokeCol = invalid ? '#ef4444' : (cube.pushed ? '#f59e0b' : '#111827');
+    ctx.save();
+    if (cube.offArena) ctx.globalAlpha = 0.45;
+    drawIsoBox(proj, cube.x, cube.y, cube.z || 0.01, 0.14, 0.14, 0.14, 0, 0, col.light, col.hex, col.hex, strokeCol);
+    if (invalid) {
+      const [bx, by] = proj(cube.x, cube.y, (cube.z || 0.01) + 0.20);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#ef4444';
+      ctx.font = 'bold 13px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('✕', bx, by);
+    }
+    ctx.restore();
   }
 
   // 5. Detailed 3D POP-32 Rescue Robot Model
@@ -3313,14 +3612,28 @@ function drawScene2D(w, h) {
     ctx.restore();
   }
 
-  // Dropped cubes
+  // Dropped cubes (2D — แสดงสถานะกล่องที่ถูกชนออกนอกแถบสีด้วยกรอบแดง + ✕!)
   for (const cube of field.droppedOnField) {
     const [sx, sy] = to2D(cube.x, cube.y);
     const s = cell * 0.16;
+    const invalid = cube.valid === false || cube.offArena;
+    ctx.save();
+    if (cube.offArena) ctx.globalAlpha = 0.45;
     ctx.fillStyle = DROP_COLORS[cube.color].light;
-    ctx.strokeStyle = '#111827'; ctx.lineWidth = 1.5;
+    ctx.strokeStyle = invalid ? '#ef4444' : (cube.pushed ? '#f59e0b' : '#111827');
+    ctx.lineWidth = invalid ? 2.4 : 1.5;
     ctx.fillRect(sx - s * 0.5, sy - s * 0.5, s, s);
     ctx.strokeRect(sx - s * 0.5, sy - s * 0.5, s, s);
+    if (invalid) {
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(sx - s * 0.7, sy - s * 0.7); ctx.lineTo(sx + s * 0.7, sy + s * 0.7);
+      ctx.moveTo(sx + s * 0.7, sy - s * 0.7); ctx.lineTo(sx - s * 0.7, sy + s * 0.7);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   // 2D Top-Down Robot Model
